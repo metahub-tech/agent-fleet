@@ -377,7 +377,16 @@ class HumanDomCapability(CapabilityModule):
             判断"封面是否是刚设的图"：**优先用 `natural`（图片原始像素）**，它不会骗人——
             2026-11-28 真机：知乎预览区未 hover 时用模糊占位渲染，看起来像"没设"，但
             `natural={w:1200,h:675}` 正是刚上传的 16:9 原图 ⇒ 上传一直是成功的。
-            `box` 是**显示**尺寸（可能被 CSS 缩放），只用于点哪儿；判"是不是我们的图"看 `natural` + `src` 域名。
+            `box` 是**显示**尺寸（可能被 CSS 缩放），只用于点哪儿；判"是不是我们的图"**看组合**：
+
+            | `kind` | 可靠判据 | 为什么 |
+            |---|---|---|
+            | `img` | `natural` + `src` 域名 | 原始像素不会被 CSS 缩放骗 |
+            | `background` | **`box.width` + `src` 域名** | CSS 背景图**没有** natural（恒为 null）；公众号封面就是这种 |
+
+            ⚠️ **`natural` 不是万能判据** —— 不同平台要不同组合（判据不能跨平台套用）。
+            另外本工具只反映**当前 DOM 里已存在/已渲染**的图：懒加载区域在滚进视口前可能是空的，
+            所以"区域里没有图"先 `scroll_into_view` 再读一次，别直接判"没设"。
             """
             pid = resolve_profile_id(bridge, profile)
             payload = {"selector": (selector or "").strip(), "limit": int(limit)}

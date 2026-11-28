@@ -64,3 +64,17 @@ def test_register_stores_version_and_set_active_updates_it():
     assert b.client_ext_version("p") == 3
     b.set_active(ws, True, True, None, 4)
     assert b.client_ext_version("p") == 4
+
+
+def test_read_images_doc_mentions_natural_is_not_universal():
+    """文档契约：`natural` 只对 img 可靠；background 必须用 box.width + src。
+
+    真机教训（2026-11-28）：公众号封面是 CSS background-image，`natural` 恒为 null，
+    用它判"封面没设"会误判；知乎封面是 img，`natural` 才是可靠判据。
+    """
+    import inspect
+    from capabilities.human_dom import _human_dom
+    # 工具函数是局部定义的，直接检查源文件里的说明文字
+    src = inspect.getsource(_human_dom.HumanDomCapability)
+    assert "natural" in src and "background" in src
+    assert "不是万能判据" in src or "不能跨平台" in src
