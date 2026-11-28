@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **封面判据矩阵：`natural` 不是万能判据，且 `read_images` 只反映已渲染 DOM**：真机纠正两条——① 公众号封面是 CSS `background-image`，`natural` 恒为 **null**，可靠组合是 `kind="background"` + `src` 域名 + `box.width`；② CSDN 封面在懒加载区，未 `scroll_into_view` 前该区域未渲染 ⇒ `read_images` 返回 0 张，不能直接判"没设"。playbook 新增 §5.2.1 判据矩阵（公众号/知乎/头条/CSDN 各不相同）与两条元规则：判据锚在"人能看到的那件事"、**同一判据不能跨平台复用**。
 
+- **补「封面必须显式保存草稿」规律与文件对话框实现要点**：CSDN 实测与公众号同规律——**自动保存不覆盖封面**，不点「保存草稿」刷新后 `read_images` 归零；判据顺序固定为 `scroll_into_view → read_images → 看 kind/src/box(natural)`。另记录 `native_file_dialog_set_path`（P2）的真机要点：**先 Ctrl+A 清空**（否则 `a.pnga.png`）、**先设目录再设文件名**（全路径会报「文件名无效」）、回车后须等窗口消失。判据矩阵三行（公众号 background / 知乎 natural / CSDN 先滚后读）均已实测命中。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
