@@ -220,6 +220,14 @@ human_dom_fill(...)             → {"ok":false,"reason":"target_not_editable"} 
 - `human_dom_status` 每 profile 回报 `ext_version` / `ext_ok`；
 - 新 op 超时且版本不足 ⇒ `{reason:"ext_outdated", required_ext_version, ext_version, hint}`。
 
+## 服务重启后的第一件事：刷新目标页（真机）
+
+`connected=true` 只代表**扩展↔桥**通了；已打开的标签页里 content script **不会自动重连**，
+于是调用会报 `no_tab_for_profile`。按 **F5** 刷新该页即恢复。
+
+`human_dom_status` 现在每 profile 回报 `tabs_connected` 与 `tabs[]`（url/active/focused）；
+`connected=true` 但 `tabs_connected=0` 时还会附 `desync_hint`。
+
 ## 开销与轮询建议（真机实测）
 
 `human_dom_status()` 会扫描 `~/.fleet/human-dom-ext` 下**所有** profile 并逐个报

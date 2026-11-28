@@ -342,6 +342,21 @@ human_dom_read_images(selector="<封面容器>") → 看 images[].box / natural�
 | 头条 | `<img>` | img 计数 + `src` 域名 | — |
 | CSDN | `<img>` 但**懒加载** | **先 `scroll_into_view` 再 `read_images`**（实测：`i-blog.csdnimg.cn/direct/…`，`box=160px`） | 未滚动时区域未渲染 ⇒ 返回 0 张，会被误读成"没设" |
 
+### ⚠️ 服务重启后：先按 F5 刷新目标任务页
+
+真机（2026-11-28）：服务重启后，**已打开的标签页里 content script 不会自动重连**，表现为
+
+```
+human_dom_status → connected=true, ext_ok=true      ← 扩展连上了
+human_dom_read(selector="body") → {"reason":"no_tab_for_profile"}   ← 但没有可用 tab
+按 F5 刷新该页 → 立刻恢复
+```
+
+⇒ `connected`（扩展↔桥）与"有没有可用标签页"（content script）**会不同步**。
+`human_dom_status` 现在每个 profile 回报 `tabs_connected` 与 `tabs[]`（url/active/focused），
+`no_tab_for_profile` 也带 `hint` 直接说"先 F5"。
+**纪律：重启后先刷新目标页，再开始操作；不要把它当成"扩展坏了"。**
+
 ### 「找封面容器」的三级策略（不要赌 class 名）
 
 真机：头条 `[class*=cover]` 恒为 **0 张**，`[class*=publish]` 才有 5 张；CSDN 的 class 也是哈希。

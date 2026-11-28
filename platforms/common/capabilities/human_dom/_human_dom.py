@@ -299,7 +299,9 @@ class HumanDomCapability(CapabilityModule):
                 r = await bridge.request("read", payload, profile_id=pid, timeout=5.0)
             except Exception as e:
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
-                        "error": f"{type(e).__name__}: {e}"}
+                        "error": f"{type(e).__name__}: {e}",
+                        "hint": "该 profile 没有可用标签页：服务重启后旧页面不会自动重连，"
+                                "先按 F5 刷新目标任务页（human_dom_status 里看 tabs_connected）"}
             r.pop("id", None)          # 桥内部请求号，不属于工具契约
             # mode=rect：顺手把视口坐标换成屏幕坐标（与 tap/截图同空间）。
             # 为什么在这里做：调用方拿 rect 就是为了点；让调用方自己换算，
@@ -346,7 +348,9 @@ class HumanDomCapability(CapabilityModule):
                 if outdated:
                     return outdated
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
-                        "error": f"{type(e).__name__}: {e}"}
+                        "error": f"{type(e).__name__}: {e}",
+                        "hint": "该 profile 没有可用标签页：服务重启后旧页面不会自动重连，"
+                                "先按 F5 刷新目标任务页（human_dom_status 里看 tabs_connected）"}
             r.pop("id", None)
             if r.get("ok") and isinstance(r.get("value"), dict):
                 from ._geom import viewport_to_screen
@@ -415,7 +419,9 @@ class HumanDomCapability(CapabilityModule):
                 if outdated:
                     return outdated
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
-                        "error": f"{type(e).__name__}: {e}"}
+                        "error": f"{type(e).__name__}: {e}",
+                        "hint": "该 profile 没有可用标签页：服务重启后旧页面不会自动重连，"
+                                "先按 F5 刷新目标任务页（human_dom_status 里看 tabs_connected）"}
             r.pop("id", None)
             # 视口 → 屏幕坐标（与 tap/截图同空间），每张图都换算，失败则明确标注 space=viewport
             if r.get("ok"):
@@ -451,7 +457,9 @@ class HumanDomCapability(CapabilityModule):
                 r = await bridge.request("set_file", payload, profile_id=pid, timeout=10.0)
             except Exception as e:
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
-                        "error": f"{type(e).__name__}: {e}"}
+                        "error": f"{type(e).__name__}: {e}",
+                        "hint": "该 profile 没有可用标签页：服务重启后旧页面不会自动重连，"
+                                "先按 F5 刷新目标任务页（human_dom_status 里看 tabs_connected）"}
             r.pop("id", None)          # 桥内部请求号，不属于工具契约
             r["resolved_profile"] = pid
             r.setdefault("upload_path", "synthetic_change")
@@ -491,11 +499,27 @@ class HumanDomCapability(CapabilityModule):
             clients = list(bridge._clients)
             connected = {c["profile_id"] for c in clients}
             wd = {c["profile_id"]: c.get("webdriver") for c in clients}
+            # 每个 profile 连了几个 content script（= 可操作的标签页数），以及它们的 url/focused。
+            # 为什么需要：`connected`（扩展↔桥）与"有没有可用 tab"（content script）会不同步 ——
+            # 服务重启后已打开的页面里旧连接不会重建，表现为 connected=true 但 `no_tab_for_profile`，
+            # 直到按 F5 刷新该页。把 tabs_connected 报出来，这种"连了但没 tab"能一眼看出来。
+            tabs_by_profile: dict[str, list[dict]] = {}
+            for c in clients:
+                tabs_by_profile.setdefault(c["profile_id"], []).append({
+                    "url": c.get("url") or "", "active": bool(c.get("active")),
+                    "focused": c.get("focused"),
+                })
             st = build_status(compute_status("~/.fleet/human-dom-ext", connected_ids=connected))
             for p in st["profiles"]:
                 # 实测值：None = 旧扩展未上报（不是 false！），调用方据此判断"能不能当判据用"
                 if p["profile_id"] in wd:
                     p["webdriver"] = wd.get(p["profile_id"])
+                tabs = tabs_by_profile.get(p["profile_id"], [])
+                p["tabs_connected"] = len(tabs)
+                p["tabs"] = tabs
+                if p.get("connected") and not tabs:
+                    p["desync_hint"] = ("扩展已连接但**没有可用标签页**：服务重启后旧页面的 content script "
+                                        "不会自动重连，按 F5 刷新目标任务页即可")
             for p in st["profiles"]:              # 观测: 每 profile 带上 focused(带外查; 未连/旧扩展→None; 不影响 installed/connected)
                 p["focused"] = bridge.focus_state(p["profile_id"])
                 # 扩展协议版本：**工具存在 ≠ 能力可用**，这里把"客户端支持到哪一版"直接报出来。

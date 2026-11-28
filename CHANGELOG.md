@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **扩展协议版本升到 4**：`read_images` 的 `region` 从"误按视口比较"改为"按屏幕坐标换算"属于**语义变更**，按自定规则（改动 op 语义即 +1）把 `EXTENSION_VERSION` 提升。`OP_MIN_EXT` 改为直接引用常量，避免两处数字漂移。**后果**：未刷新扩展的客户端调 `scroll_into_view` / `read_images` / `read(mode=html|attrs)` 会得到 `ext_outdated`（而不是超时）——这正好是给 operator 的自然验证场景。
 
+- **状态层区分「扩展连着」与「有可用标签页」**：真机发现服务重启后已打开页面的 content script 不会重连 ⇒ `connected=true` 但调用报 `no_tab_for_profile`（按 F5 即恢复）。`human_dom_status` 现每 profile 回报 **`tabs_connected`** 与 `tabs[]`（url/active/focused），并在"连了但 0 tab"时附 `desync_hint`；4 处 `no_tab_for_profile` 分支统一加 `hint:"先 F5 刷新目标任务页"`。playbook 与 skill 补纪律：**重启后先刷新目标页再操作**。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

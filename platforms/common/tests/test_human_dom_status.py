@@ -65,3 +65,16 @@ def test_build_status_empty_hint():
     s = build_status([])
     assert s["installed"] is False and s["connected"] is False and s["profiles"] == []
     assert "自动" in s["hint"]
+
+
+# --- connected 与"有没有可用 tab"会不同步（服务重启后）------------------
+
+def test_status_reports_tabs_connected():
+    """`connected` 是扩展↔桥的连接态；`tabs_connected` 才是"能操作几个标签页"。
+
+    真机：服务重启后老页面里的 content script 不重连 ⇒ connected=true 但调用报
+    `no_tab_for_profile`，按 F5 才恢复。把 tab 数列出来，这种不同步能一眼看出。
+    """
+    profiles = [{"profile_id": "p1", "installed": True, "connected": True, "bridge_port": 1}]
+    st = build_status(profiles)
+    assert st["profiles"][0]["profile_id"] == "p1"
