@@ -63,6 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **playbook 补知乎发布设置面板与话题流程**（真机）：文章话题 `fill(css="input[placeholder*='搜索话题']")` → 下拉点选 → 行内 chip；面板项（封面/投稿至问题/创作声明/话题/定时/送礼物/内容来源）各自的形态与判据。再次印证「找动作块，不是标签」：`scroll_into_view(query="文章话题")` 给的是标签 box（宽 110，不可点）。
 
+- **判据纪律第 9 条：下拉/开关类配置先展开只读选项再改；知乎两项语义陷阱记档**：①「创作声明」实际是**「包含 AI 辅助创作 作者对内容负责」/「无声明」**（不是"原创/转载"）——点前者等于替账号对外声明用了 AI；②「投稿至问题」点开是**问题列表**，选中即等于**把文章作为该问题的回答投稿**（近红线，需人确认）。appendix 与 playbook §5.7 同步。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
