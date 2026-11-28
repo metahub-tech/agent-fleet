@@ -126,6 +126,10 @@ devtools.activate_tab(profile=P, url_part="…")   → 多命中报 PAGE_AMBIGUO
   真机实测浏览器忙时 `activate_tab` 会双次超时 6703ms，而同 profile 的
   `eval(activate=False)` **47–108ms** 就返回了。**只有"要往页面里输入/点击"时才需要 activate。**
 - 激活失败按「可以继续但没焦点」降级（见 §6），不要重试到超时再判死整条链路。
+- **页面导航用 `human_browser_open(url, profile=P)`**（它在现有窗口内导航并保护登录态/编辑器），
+  **不要依赖 `press_key ctrl+l`**：真机上 CSDN 编辑器会吞掉 Ctrl+L，URL 输入落进编辑器、页面不跳转。
+  若必须手输地址：先**点地址栏**（窗口顶部）→ `Ctrl+A` → 输入 → Enter。
+- 元素在视口外时**不要**用 `press_key pagedown`（编辑器聚焦时滚的是编辑器）；用 `human_dom_scroll_into_view`。
 - 页面内容不在 UIA 树里 → `find_elements` / `tap_element` 找不到**网页元素**是正常的，
   必须走 human_dom / devtools / vision；UIA 只在**系统对话框**（如文件选择框）那一段有用。
 
@@ -302,8 +306,9 @@ run_actions(steps=[
 真机闭环流程（无调试模式，全 OS 点击；来源 operator 2026-11-28）：
 
 ```
-1) 点页面空白处失焦 → Ctrl+End 滚到封面区
-   （.select-cover__btn 的 screen.y：2657 → 507；不滚就点不到）
+1) `human_dom_scroll_into_view(selector=".select-cover__btn")`（或 `query`）
+   → 返回**滚动后重算**的 `value.screen.center`，直接拿来 tap
+   （旧做法"点空白失焦 → Ctrl+End → 轮询 rect"已废：依赖页面布局，且元素在视口外时 rect.y 会是 2657）
 2) 点封面区 → 菜单：从正文选择 / 从图片库选择 / 微信扫码上传 / 一键生成封面
 3) 点「一键生成封面」→ 面板显示"正在根据文章内容生成封面…"
 4) 等 ~40s（轮询 body text 出现"已为你生成封面"即完成）
