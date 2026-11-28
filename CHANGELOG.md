@@ -49,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **新增 `native_file_dialog_set_path`（Windows core）**：网页上传按钮弹出的系统「打开」对话框不在 DOM 里，`human_dom_set_file` 碰不到。新工具按真机要点实现：**先 `Ctrl+A` 清空再输入**（否则 `a.png` → `a.pnga.png`）、**先目录后文件名**（文件名框塞全路径会报「文件名无效」）、回车后**轮询窗口消失**；只用 Enter（等价默认按钮），不点任何"打开/确定"。失败原因：`dialog_not_found` / `bad_request` / `still_open`。工具数 58（core 50）。
 
+- **补两条 OS 输入纪律**（真机）：① **任何 `tap`/`type_text`/`paste_text`/`press_key` 之前先 `current_app()` 确认前台是 Chrome**，不是就 `focus_window("Chrome")` 再重试——`human_dom_focused` 只判断"Chrome 内部哪个标签有焦点"，管不了"别的程序盖在最上面"（真机被文件资源管理器抢走前台，输入全进了资源管理器，页面没跳）；② **坐标不可照抄**：弹层按钮位置随内容高度变化，每次 `vision_locate` 现取（照抄上次坐标点空两次）。playbook §5.5 补「原文链接」配置项与设置行坐标规律。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

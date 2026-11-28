@@ -231,6 +231,21 @@ human_dom_fill(...)             → {"ok":false,"reason":"target_not_editable"} 
 - `human_dom_status` 每 profile 回报 `ext_version` / `ext_ok`；
 - 新 op 超时且版本不足 ⇒ `{reason:"ext_outdated", required_ext_version, ext_version, hint}`。
 
+## 任何 OS 输入之前：先确认前台是 Chrome（真机 2026-11-28）
+
+`human_dom_focused` 只回答"**Chrome 内部**当前标签有没有焦点"，**管不了"别的程序盖在最上面"**。
+真机事故：文件对话框留下的「文件资源管理器」盖在 Chrome 上，于是 `tap(地址栏)+Ctrl+A+type_text+Enter`
+全进了资源管理器（屏幕弹「Windows 找不到 'https://…'」），页面当然没跳。
+
+**纪律**：任何 `tap`/`type_text`/`paste_text`/`press_key` 之前：
+
+```
+current_app() → 确认是 chrome.exe（或目标应用）
+不是 → focus_window("Chrome") → 再重试
+```
+
+并把"窗口标题/前台应用"作为失败诊断的一部分贴出来——比"点了没反应"强得多。
+
 ## `locate` 找不到 ≠ 页面上没有（真机 2026-11-28）
 
 两个工具的**搜索池不同**，遇到"明明看得见却 locate 0 条"时按这张表换工具：
