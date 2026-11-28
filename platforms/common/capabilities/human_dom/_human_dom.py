@@ -231,6 +231,7 @@ class HumanDomCapability(CapabilityModule):
             except Exception as e:
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}"}
+            r.pop("id", None)          # 桥内部请求号，不属于工具契约
             r["resolved_profile"] = pid
             return r
 
@@ -257,6 +258,7 @@ class HumanDomCapability(CapabilityModule):
             except Exception as e:
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}"}
+            r.pop("id", None)          # 桥内部请求号，不属于工具契约
             r["resolved_profile"] = pid
             r.setdefault("upload_path", "synthetic_change")
             return r
