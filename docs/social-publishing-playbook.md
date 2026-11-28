@@ -470,6 +470,13 @@ agent 可以做完配置并停在它之前。另一条红线：**原创声明**�
 > 通用：弹层里的"下拉 + 单选"用 `read(mode="attrs")` + `read(mode="count")` 判状态，**不要靠文案**
 > （按钮文案常驻 DOM，会被误读成"未设置"）。
 
+### 掘金两条新坑（2026-11-28 实测）
+
+1. **`fill(css="textarea")` 会命中 CodeMirror 的隐藏 textarea** —— 正文会被写进摘要框。
+   正确选择器：`div[class*=panel] textarea`（或 `.summary-box textarea`）。
+2. **封面的 `set_file(index=1)` 必须在「发布文章」面板打开后调** —— 面板没开时 input 存在、
+   返回 `ok:true`，但**界面没有变化**（又一次"报成功但没效果"）；判据也要在面板打开时取。
+
 ## 5.6 五平台发布前就绪检查（2026-11-28 实测状态）
 
 > 检查器是操作员侧的 `check-publish-ready.py --platform <p>`：**只读、不点发布**、退出码 0/1/2。

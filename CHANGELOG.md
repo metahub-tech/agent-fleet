@@ -57,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **记为里程碑：五平台就绪检查（操作员侧 `check-publish-ready.py`）全部可达 8/8 或 6/6**，其中头条需**同一会话一次做完**（草稿 F5 即丢）、掘金封面判据须在**面板打开时**取。playbook 新增 §5.6 状态表与头条一次性流程，并记录 `verify_inconclusive` 的真机验证：标题 fill 报 inconclusive 但 `read` 一致（**不谎报成功、也不诱导重试**）。
 
+- **新增 `docs/agent-fleet-tool-semantics.md`（可直接嵌入交付文档的附录）**：汇总工具语义（`fill` 三态失败、`read` 各 mode、`read_images` 的 `natural` vs `background`、`scroll_into_view` 返回新坐标、`set_file` 的"ok≠生效"、`browser_open` 的 `navigated` 三态、`ok/connected/ext_ok/natural/ms` 各自不回答什么）与**八条判据纪律**（含"假绿假红同样危险，不确定时输出第三态"、"重启后先 F5"），以及红线清单。另补掘金两条新坑：`fill(css="textarea")` 会命中 CodeMirror 隐藏 textarea（应用 `div[class*=panel] textarea`）、封面 `set_file` 必须在面板打开后调。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
