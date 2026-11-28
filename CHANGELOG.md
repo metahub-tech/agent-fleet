@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **修 `ext_version` 永远为 null 的接线 bug**：上一提交给 `register`/`set_active` 加了 `ext_version` 参数，但**调用处没传** ⇒ 扩展上报了、磁盘副本也正确，服务端仍读不到。补两条调用 + 回归用例（register 与心跳更新两条路径都钉住）。
 
+- **`human_dom_fill` 失败原因细分 + 能力边界写清**：`fill` 依赖"按文案/角色定位可编辑元素"，CodeMirror 等无 placeholder 的编辑器定位不到。现在失败区分 `target_not_found`（找不到，带 `locate_reason`）与 `target_not_editable`（找到但不可编辑，带候选数），并在 `suggest` 里直接给替代路径（`scroll_into_view → tap → clipboard_set_html → ctrl+v → read 回读`）。同时只在**可编辑候选**里选目标，避免把文字节点当输入框点。文档新增「各平台正文输入差异」与掘金配置红线说明；`human_dom_read_images` 明确 **`natural` 是判"是不是我们的图"的关键元数据**（真机靠它纠正了一次"封面没设"的误判）。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

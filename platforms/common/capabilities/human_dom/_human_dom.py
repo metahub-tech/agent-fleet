@@ -41,8 +41,22 @@ async def _do_fill(bridge, tap, fill, query, text, css, pid) -> dict:
     _os_fill 全选+粘贴覆盖式, re-fill 不追加、无副作用(取证文档实证落字机制本身 work)。"""
     r = await resolve_locate(bridge, query, css=css, profile_id=pid)
     if not r.get("ok") or not r["candidates"]:
-        return {"ok": False, "reason": r.get("reason", "not_found"),
-                "resolved_profile": pid, "suggest": "vision_locate"}
+        # 区分"找不到"与"找到了但不可编辑"：后者 fill 永远无解（CodeMirror 之类没有 placeholder 的
+        # 编辑器，locate 只认文案/角色 ⇒ 直接 not_found）。给的原因不同，下一步动作也不同。
+        return {"ok": False, "reason": "target_not_found",
+                "locate_reason": r.get("reason", "not_found"),
+                "resolved_profile": pid,
+                "suggest": "点选目标区域后安全粘贴（scroll_into_view → tap → clipboard_set_html → Ctrl+V）；"
+                           "或 vision_locate"}
+    editable = [c for c in r["candidates"] if c.get("editable")]
+    if not editable:
+        return {"ok": False, "reason": "target_not_editable",
+                "candidates": len(r["candidates"]),
+                "resolved_profile": pid,
+                "suggest": "该元素不可编辑（如 CodeMirror/富文本容器没有 placeholder）："
+                           "改用 scroll_into_view → tap 中心 → clipboard_set_html → press_key ctrl+v，"
+                           "再用 human_dom_read 回读长度"}
+    r = {"ok": True, "candidates": editable}      # 只在可编辑候选里选，避免把文字当输入框点
     x, y = r["candidates"][0]["center"]
     ix, iy = int(round(x)), int(round(y))
     last_probe = {}
@@ -360,8 +374,10 @@ class HumanDomCapability(CapabilityModule):
             - `limit`：最多返回多少张（默认 50，按**面积从大到小**排序，大图（封面）在前）；
             - 返回每张图的 `src` / `kind`(img|background) / `box`(屏幕坐标) / `natural`(原始像素) / `alt`。
 
-            判断"封面是否是刚设的图"：看 `box` 与 `natural` 的宽高比（公众号 2.35:1 / 1:1）
-            以及 `src` 的域名（如知乎的 `*.zhimg.com`）。
+            判断"封面是否是刚设的图"：**优先用 `natural`（图片原始像素）**，它不会骗人——
+            2026-11-28 真机：知乎预览区未 hover 时用模糊占位渲染，看起来像"没设"，但
+            `natural={w:1200,h:675}` 正是刚上传的 16:9 原图 ⇒ 上传一直是成功的。
+            `box` 是**显示**尺寸（可能被 CSS 缩放），只用于点哪儿；判"是不是我们的图"看 `natural` + `src` 域名。
             """
             pid = resolve_profile_id(bridge, profile)
             payload = {"selector": (selector or "").strip(), "limit": int(limit)}
@@ -439,6 +455,11 @@ class HumanDomCapability(CapabilityModule):
         @mcp.tool
         async def human_dom_fill(query: str, text: str, css: str = "", profile: str = "") -> dict:
             """定位 + 点击聚焦 + OS 级填充(全选 + 剪贴板粘贴, 覆盖式, 支持中文) + 回读校验(失败重试一次)。
+
+            **能力边界**：`fill` 依赖"能按文案/角色定位到可编辑元素"。
+            CodeMirror / 无 placeholder 的富文本容器定位不到（`target_not_found`），
+            或定位到的是不可编辑容器（`target_not_editable`）——这两种都要改用
+            `scroll_into_view → tap 中心 → clipboard_set_html → press_key ctrl+v`，再用 `human_dom_read` 回读长度。
             省略 profile 解析到活跃 operator。R2(#100): fill 后按填入片段回读, 真落字才 ok:True/verified:True;
             两次都没落字→ ok:False/reason:fill_verify_failed/suggest vision, 不再假成功。带 resolved_profile。"""
             pid = resolve_profile_id(bridge, profile)

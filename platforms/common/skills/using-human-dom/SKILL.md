@@ -173,6 +173,18 @@ human_dom_status()
 | DOM 不可达时 | 手动截图猜坐标 | 自动 suggest vision_locate (OCR) |
 
 
+### `fill` 的能力边界（重要）
+
+`fill` 依赖"按文案/角色定位到可编辑元素"。**CodeMirror / 无 placeholder 的编辑器定位不到**：
+
+```
+human_dom_fill(query="输入正文") → {"ok":false,"reason":"target_not_found"}          # 找不到
+human_dom_fill(...)             → {"ok":false,"reason":"target_not_editable"}       # 找到但不可编辑
+```
+
+两种都改用：`scroll_into_view(selector)` → `tap(value.screen.center)` →
+`clipboard_set_html` → `press_key ctrl+v` → `human_dom_read(selector, "text")` 回读长度验证。
+
 ## 新工具（2026-11-28，按真机缺口补的）
 
 | 工具 | 用途 |

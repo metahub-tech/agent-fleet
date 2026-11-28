@@ -117,7 +117,7 @@ def test_locate_not_found_still_marks_resolved_profile(monkeypatch):
 
 def test_tap_omitted_resolves_operator_and_marks(monkeypatch):
     async def fake_resolve(bridge, q, css=None, profile_id="default", timeout=3.0):
-        return {"ok": True, "candidates": [{"center": [30, 40]}]}
+        return {"ok": True, "candidates": [{"center": [30, 40], "editable": True}]}
     monkeypatch.setattr(_human_dom, "resolve_locate", fake_resolve)
     taps = []
     tools = _tools(_FakeBridge("op-bbb"), tap=lambda x, y: taps.append((x, y)))
@@ -130,7 +130,7 @@ def test_tap_omitted_resolves_operator_and_marks(monkeypatch):
 
 def test_do_fill_retries_once_then_succeeds(monkeypatch):
     async def fake_resolve(bridge, q, css=None, profile_id="default", timeout=3.0):
-        return {"ok": True, "candidates": [{"center": [30, 40]}]}
+        return {"ok": True, "candidates": [{"center": [30, 40], "editable": True}]}
     monkeypatch.setattr(_human_dom, "resolve_locate", fake_resolve)
     seq = iter([False, True])                       # 首次 verify 失败, 重试成功
     async def fake_verify(bridge, text, css, profile_id): return (next(seq), {})
@@ -145,7 +145,7 @@ def test_do_fill_retries_once_then_succeeds(monkeypatch):
 
 def test_do_fill_both_fail_returns_verify_failed(monkeypatch):
     async def fake_resolve(bridge, q, css=None, profile_id="default", timeout=3.0):
-        return {"ok": True, "candidates": [{"center": [30, 40]}]}
+        return {"ok": True, "candidates": [{"center": [30, 40], "editable": True}]}
     monkeypatch.setattr(_human_dom, "resolve_locate", fake_resolve)
     async def fake_verify(bridge, text, css, profile_id): return (False, {})
     monkeypatch.setattr(_human_dom, "_verify_fill", fake_verify)
@@ -163,4 +163,17 @@ def test_do_fill_not_found(monkeypatch):
     monkeypatch.setattr(_human_dom, "resolve_locate", fake_resolve)
     r = asyncio.run(_human_dom._do_fill(object(), lambda x, y: None, lambda s: None,
                                         "q", "txt", None, "op-aaa"))
-    assert r["ok"] is False and r["reason"] == "no_tab_for_profile" and r["resolved_profile"] == "op-aaa"
+    assert r["ok"] is False and r["reason"] == "target_not_found"
+    assert r["locate_reason"] == "no_tab_for_profile" and r["resolved_profile"] == "op-aaa"
+
+
+def test_do_fill_found_but_not_editable(monkeypatch):
+    """CodeMirror 之类：locate 命中了容器，但候选不可编辑 ⇒ fill 无解，必须换"点+粘贴"。"""
+    async def fake_resolve(bridge, q, css=None, profile_id="default", timeout=3.0):
+        return {"ok": True, "candidates": [{"center": [10, 20], "editable": False}]}
+    monkeypatch.setattr(_human_dom, "resolve_locate", fake_resolve)
+    taps = []
+    r = asyncio.run(_human_dom._do_fill(object(), lambda x, y: taps.append((x, y)),
+                                        lambda s: None, "输入正文", "txt", None, "op-aaa"))
+    assert r["ok"] is False and r["reason"] == "target_not_editable"
+    assert "clipboard_set_html" in r["suggest"] and taps == []   # 不点、不填，直接给替代路径

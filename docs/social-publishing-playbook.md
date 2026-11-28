@@ -333,6 +333,26 @@ human_dom_read_images(selector="<封面容器>") → 看 images[].box / natural�
 
 封面变更必须**显式点「保存为草稿」**；只等自动保存就刷新，封面会回退成"拖拽或选择封面"。
 
+## 5.3 各平台正文输入的差异（2026-11-28 实测）
+
+| 平台 | 正文编辑器 | `human_dom_fill` 可用？ | 正确做法 |
+|---|---|---|---|
+| 公众号 | ProseMirror（有 placeholder） | ✅ | `fill` 或 点+粘贴 |
+| 知乎 | Draft.js | ✅ | `fill` / 点+粘贴 |
+| 掘金 | **CodeMirror，无 placeholder** | ❌ `target_not_found` | `scroll_into_view(".CodeMirror")` → `tap(center)` → `clipboard_set_html` → `press_key ctrl+v` → `human_dom_read(".CodeMirror", text)` 回读长度 |
+| CSDN | 自定义富文本 | 视是否有可定位文案 | 同上，点+粘贴最稳 |
+
+> 判据：**`fill` 失败时先看 reason**——`target_not_found`（找不到）vs `target_not_editable`（找到但不可编辑）。
+> 两者都指向"改用点+粘贴"，而不是反复重试。
+
+## 5.4 掘金：配置项在「发布」之后（**红线**）
+
+真机：编辑器页 `locate("分类"/"标签"/"封面"/"摘要")` 全部 0 条，`[class*=cover]` 的 rect 是 0×0（存在但不可见）；
+只有「草稿箱」「发布」可交互 ⇒ 掘金的配置在**点「发布」之后的设置页**。
+
+⚠️ **点「发布」是"进入设置页"还是"直接发出去"，未验证、也不应由 agent 自行验证**。这类"不可逆 + 语义未知"
+的按钮必须**交人确认**（`team block --kind human_decision`），不要试探性点击。
+
 ## 6. 失败降级表
 
 | 现象 | 判定 | 下一步 |
