@@ -384,9 +384,11 @@ human_dom_read(selector="body") → {"reason":"no_tab_for_profile"}   ← 但没
 > 2026-11-28 三行均已实测命中：公众号 `background`（8/8）、知乎 `natural`（1200×675）、
 > CSDN `先滚后读`（8/8，`exit 0`，只读未点发布）。
 
-> 补充（2026-11-28 掘金）：**图床域名白名单不能只看主域** —— 把 `juejin.cn` 当白名单会命中
-> `lf-web-assets.juejin.cn` 的 178×16 CSS 图标；真实封面在 `p1/p3-juejin.byteimg.com`。
-> 对策：**只认具体图床子域 + 尺寸下限**（如 `height ≥ 45`），别用主域兜大范围。
+> 补充（2026-11-28 掘金）：**图床域名白名单必须按"实测到的 src 具体域名"写，不能按主域猜**。
+> 两次踩坑：① 把 `juejin.cn` 加进白名单 → 误命中 `lf-web-assets.juejin.cn` 的 178×16 CSS 图标；
+> ② 改成只认 `byteimg.com` → 又漏了真实封面 `p0-xtjj-private.juejin.cn`。
+> **正确做法**：把实测到的 src 域名都列上（本例 `xtjj-private.juejin.cn` + `byteimg.com`），
+> 并配尺寸下限（`height ≥ 45`）；**不要用主域兜大范围，也不要凭印象裁剪子域**。
 
 > 两条元规则：
 > 1. **判据锚在"人能看到的那件事"**（真图出现、尺寸对），不锚在文案（文案常驻 DOM）；
@@ -442,7 +444,7 @@ human_dom_read(selector="body") → {"reason":"no_tab_for_profile"}   ← 但没
 |---|---|---|---|
 | 分类 | ✅ | 8 个按钮（后端/前端/Android/iOS/人工智能/开发工具/代码人生/阅读） | 点选即可 |
 | 添加标签 | ✅ | 下拉搜索（提示"你还能添加 N 个标签"） | 输入 → 点选 → chip |
-| 文章封面 | ❌ | 「+ 上传封面」（建议 192×128） | 会弹**原生文件对话框** |
+| 文章封面 | ❌ | 「+ 上传封面」（建议 192×128） | **不需要原生对话框**：`human_dom_set_file(selector="input[type=file]", index=1)` 直接成功（index=0 是正文图 input，处于 hidden）；判据必须在**面板打开时**取——面板关闭后 DOM 里没有封面图 |
 | 收录至专栏 | ❌ | 下拉，最多 3 个 | — |
 | 创作话题 | ❌ | 下拉，最多 1 个 | — |
 | 编辑摘要 | ✅ | textarea（0/100） | `fill(query="", css="textarea")` 可用 |

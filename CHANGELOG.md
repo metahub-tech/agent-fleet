@@ -53,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **修导航假红（桥键错）+ 三态 `navigated`；对话框改为前台优先识别**：① `wait_for_tab` 曾用 `_resolve_profile()[2]`（展开后的 udd 全路径）作桥键，而扩展烤入的是 `human_dom_profile_id()`（`slug-<sha1[:8]>`）⇒ **永远匹配不上**，导致"页面其实跳了"却被报 `navigated:false`。改用 `bridge_profile_key()`，超时提到 12s；`navigated` 改为三态 **true / "pending" / false**（pending=已发起未实测到，**不要重复导航**），只有"未发起/发起失败"才 false。② `native_file_dialog_set_path` 的窗口发现改为**前台窗口优先**（`GetForegroundWindow` 能拿到 Chrome 的模态子窗口，而 `EnumWindows` 只列顶层）→ 再退回顶层枚举/ UIA 后代；已是前台就不再 `set_focus`（模态子窗口会失败并抢走文件名选中态）。
 
+- **掘金封面不需要原生对话框（`set_file(index=1)` 直接成功）；图床白名单教训升级**：正文图 input 是 `index=0`（hidden），封面是 `index=1`，`set_file` 直接成功 ⇒ `native_file_dialog_set_path` 对掘金降为 P2（但它的 `dialog_not_found` 枚举修复对其他平台仍有用）。另：**图床白名单必须按实测到的 src 具体域名写**——按主域猜会误命中（`lf-web-assets.juejin.cn` 178×16 图标）、凭印象裁剪子域会漏（`p0-xtjj-private.juejin.cn`）；掘金封面判据还必须在**面板打开时**取（面板关闭后 DOM 里没有封面图）。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
