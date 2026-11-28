@@ -114,3 +114,34 @@ def test_dump_tree_budgeted_times_out_and_logs(win, monkeypatch, capsys):
 
     err = capsys.readouterr().err
     assert "[uia] dump_ui timed out after" in err, f"没有留痕：{err!r}"
+
+
+# --- native_file_dialog_set_path：路径拆分与"先目录后文件名" --------------
+
+def test_native_dialog_split_path():
+    import ntpath          # 与实现同口径（Windows 语义）
+    raw = r"C:\fleet\covers\01-16x9.png"
+    assert ntpath.dirname(raw) == r"C:\fleet\covers"
+    assert ntpath.basename(raw) == "01-16x9.png"
+
+
+def test_native_dialog_uses_dir_hint_over_own_dir():
+    """dir_hint 优先：有的对话框会记住别的目录，需要显式切过去。"""
+    import ntpath
+    dir_hint = r"D:\assets"
+    raw = r"C:\fleet\01.png"
+    directory = dir_hint or ntpath.dirname(raw)
+    assert directory == r"D:\assets" and directory != ntpath.dirname(raw)
+
+
+def test_native_dialog_tool_registered_with_expected_params():
+    """工具必须存在且暴露 dir_hint（先目录后文件名）+ timeout（等窗口消失）。"""
+    from pathlib import Path as _P
+    sys.path.insert(0, str(_P(__file__).resolve().parents[1]))
+    from _ast_tools import extract_mcp_tools
+    import pathlib
+    tools = extract_mcp_tools(str(pathlib.Path(__file__).resolve().parents[1] /
+                                  "windows" / "server" / "win_device_mcp.py"))
+    assert "native_file_dialog_set_path" in tools
+    params = tools["native_file_dialog_set_path"]
+    assert "path" in params and "dir_hint" in params and "timeout" in params

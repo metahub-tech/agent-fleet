@@ -160,6 +160,7 @@ _由 `scripts/gen-blueprint-interface.sh` 从代码自动生成。各平台 MCP 
 - `list_windows() -> list[dict]`
 - `move_file(src: Annotated[str, Field(description='Absolute source path')], dst: Annotated[str, Field(description='Absolute destination path')]) -> dict`
 - `move_mouse(x: Annotated[int, Field(description='Absolute screen x')], y: Annotated[int, Field(description='Absolute screen y')], duration: Annotated[float, Field(description='Seconds to take; 0 = instant')]) -> dict`
+- `native_file_dialog_set_path(path: Annotated[str, Field(description='File to select, e.g. C:\\fleet\\cover.png')], dir_hint: Annotated[str, Field(description="Optional directory to switch to first (defaults to the path's own directory)")], dialog_titles: Annotated[str, Field(description='Comma-separated substring list identifying the dialog title')], timeout: Annotated[int, Field(ge=1, le=25, description='Seconds to wait for the dialog to close')]) -> dict`
 - `paste_text(text: Annotated[str, Field(description='Any text including CJK / Unicode')]) -> dict`
 - `press_key(keys: Annotated[str, Field(description="Single key or combo, e.g. 'enter' / 'ctrl+s' / 'alt+f4' / 'win+d'")]) -> dict`
 - `read_file(path: Annotated[str, Field(description='Absolute path to the file')], offset: Annotated[int, Field(description='Start line (0=from start, negative=tail N)')], length: Annotated[int, Field(description='Max lines to return', ge=1, le=10000)], encoding: Annotated[str, Field(description='Text encoding')]) -> dict`

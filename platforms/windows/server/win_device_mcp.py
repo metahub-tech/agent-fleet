@@ -840,6 +840,97 @@ def paste_text(
 
 @mcp.tool
 @with_touch
+def native_file_dialog_set_path(
+    path: Annotated[str, Field(description="File to select, e.g. C:\\fleet\\cover.png")],
+    dir_hint: Annotated[str, Field(
+        description="Optional directory to switch to first (defaults to the path's own directory)")] = "",
+    dialog_titles: Annotated[str, Field(
+        description="Comma-separated substring list identifying the dialog title")] = "打开,Open",
+    timeout: Annotated[int, Field(ge=1, le=25, description="Seconds to wait for the dialog to close")] = 10,
+) -> dict:
+    """Accept a native Windows file dialog by typing a directory, then a file name.
+
+    **为什么需要**：网页上传按钮常弹系统「打开」对话框，它不在页面 DOM 里，
+    `human_dom_set_file` 碰不到；靠截图猜坐标点缩略图也不稳。
+
+    真机要点（2026-11-28，两条都是踩出来的）：
+    1. **先 `Ctrl+A` 清空再输入** —— 否则文件名会拼接（`a.png` → `a.pnga.png`，报"找不到文件"）；
+    2. **分两步：先目录、再文件名** —— 在"文件名"框里塞全路径，有的对话框直接报「文件名无效」
+       （对话框通常已停在上次目录，文件名框只接受名字）。
+
+    流程：聚焦对话框 → `Ctrl+A` + 目录 + Enter（切目录）→ `Ctrl+A` + 文件名 + Enter →
+    轮询窗口消失（`timeout` 秒）。**不点击任何"打开/确定"按钮**，只用 Enter（等价于默认按钮）。
+
+    失败原因（稳定枚举）：`dialog_not_found`（找不到标题匹配的窗口）/ `bad_request`（path 为空）/
+    `still_open`（已输入但窗口未在 timeout 内消失，可能被"文件名无效"挡住）。
+
+    返回 `{ok, dialog_title, dir, name, used_enter, waited_s}`；成功时窗口已关闭、文件已选中。
+    """
+    raw = (path or "").strip()
+    if not raw:
+        return {"ok": False, "reason": "bad_request", "error": "path 不能为空"}
+    titles = [x.strip() for x in (dialog_titles or "").split(",") if x.strip()] or ["打开", "Open"]
+
+    def _find_dialog():
+        try:
+            wins = list_windows()
+        except Exception:
+            return None
+        for w in wins or []:
+            title = str(w.get("title") or "")
+            if any(s.lower() in title.lower() for s in titles):
+                return w
+        return None
+
+    dialog = _find_dialog()
+    if dialog is None:
+        return {"ok": False, "reason": "dialog_not_found",
+                "hint": f"前台没有标题含 {titles} 的窗口；先让它弹出来再调用（不自动点击触发按钮）",
+                "checked_titles": titles}
+
+    import ntpath          # 用 Windows 语义解析路径：确定性, 且能在非 Windows 上单测
+    import time as _time
+    directory = (dir_hint or "").strip() or (ntpath.dirname(raw) or "")
+    name = ntpath.basename(raw)
+
+    # 聚焦对话框（点它的标题栏之外最稳：用 UIA set_focus）
+    try:
+        focus_window(dialog.get("title") or titles[0])
+    except Exception:
+        pass
+
+    steps = []
+    def _clear_and_type(text: str) -> None:
+        press_key("ctrl+a")
+        paste_text(text)
+        steps.append({"typed": text})
+
+    if directory:
+        _clear_and_type(directory)
+        press_key("enter")
+        _time.sleep(0.6)                 # 让对话框完成目录切换
+    _clear_and_type(name)
+    press_key("enter")
+    steps.append({"enter": True})
+
+    waited = 0.0
+    while waited < float(timeout):
+        _time.sleep(0.3)
+        waited += 0.3
+        if _find_dialog() is None:
+            return {"ok": True, "dialog_title": dialog.get("title") or "",
+                    "dir": directory, "name": name, "used_enter": True,
+                    "waited_s": round(waited, 1), "steps": steps}
+    return {"ok": False, "reason": "still_open",
+            "dialog_title": dialog.get("title") or "",
+            "dir": directory, "name": name, "waited_s": round(waited, 1),
+            "steps": steps,
+            "hint": "窗口未关闭：多半是文件名被拒（试试只给文件名，或先 dir_hint 切目录）；"
+                    "若对话框已选好文件只是没关，用 press_key enter 再试一次"}
+
+
+@mcp.tool
+@with_touch
 def press_key(
     keys: Annotated[
         str,

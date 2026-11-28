@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **修 `human_browser_open` 的假绿：`ok:true` 但页面没跳**：复用分支在**无 debug 端口**时只做"确保窗口存在"、`_warm_navigate` 返回 `no-port` 就结束了，但返回体仍回显 `opened:<入参 url>`。真机：掘金+头条两个 tab 开着，调 `open(知乎编辑页)` 返回 `ok:true, opened:知乎url, reused:true`，7 秒后 tabs 里根本没有知乎。现在：① 有 human_dom 桥时用 **Chrome 单例转发**（同一 `--user-data-dir` 路由到已运行实例）真正发起导航；② 导航后**轮询桥上的 clients**（`wait_for_tab`，host+path 前缀匹配）拿到**实测 url** 才报 `navigated:true`；③ `opened` 只回实测值、新增 `requested_url` 与 `navigated`（True/False/None），不再把入参当结果；冷启动同样实测。无桥时不盲转发（保持旧行为并说明）。
 
+- **新增 `native_file_dialog_set_path`（Windows core）**：网页上传按钮弹出的系统「打开」对话框不在 DOM 里，`human_dom_set_file` 碰不到。新工具按真机要点实现：**先 `Ctrl+A` 清空再输入**（否则 `a.png` → `a.pnga.png`）、**先目录后文件名**（文件名框塞全路径会报「文件名无效」）、回车后**轮询窗口消失**；只用 Enter（等价默认按钮），不点任何"打开/确定"。失败原因：`dialog_not_found` / `bad_request` / `still_open`。工具数 58（core 50）。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

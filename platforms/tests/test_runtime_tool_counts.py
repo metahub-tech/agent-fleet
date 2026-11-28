@@ -23,7 +23,8 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 #: 注意：README 的"固定工具数"（win 57 / mac 53）还包含 devtools/human_browser/vision
 #: 等可选能力，而它们在 Linux 宿主上会因 `applies_to(host_os)` 而**不注册**——
 #: 所以这里只断言 core 桶，可选能力交给 `gen_docs` 的 AST 口径。
-EXPECTED_CORE = {"windows": 49, "macos": 45, "android": 33, "ios": 32}
+# windows 50：新增 native_file_dialog_set_path（2026-11-28，掘金封面会弹原生对话框）
+EXPECTED_CORE = {"windows": 50, "macos": 45, "android": 33, "ios": 32}
 
 
 def _load(platform: str):
