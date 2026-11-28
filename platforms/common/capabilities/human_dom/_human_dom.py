@@ -106,9 +106,27 @@ def _status_hint(profiles):
     return " ".join(parts)
 
 
+def profile_state(installed: bool, connected: bool) -> str:
+    """三态（2026-11-28 新增）：把 installed/connected 两个布尔合成**可分支的**状态。
+
+    `installed=True, connected=False` 此前是最容易误读的一格——它同时可能是
+    "目录烤好了但从没 load unpacked"、"load 过但 Chrome 里被禁用"、"装了但当前页没连桥"。
+    调用方（尤其无端口 D 模式）需要"该重装 / 该重连 / 该打开页面"三种不同动作，
+    所以给一个稳定枚举，而不是让它自己解释两个布尔。
+    """
+    if not installed:
+        return "not_installed"
+    if not connected:
+        return "installed_but_not_loaded"
+    return "connected"
+
+
 def build_status(profiles):
     """把 per-profile 明细汇成 {installed, connected, profiles, hint}(#100 双维度)。
-    installed/connected 为任一 profile 的聚合布尔; profiles 为逐 profile 明细。"""
+    installed/connected 为任一 profile 的聚合布尔; profiles 为逐 profile 明细。
+    每条另带 `state`（三态，见 profile_state），供调用方直接分支。"""
+    for p in profiles:
+        p["state"] = profile_state(bool(p.get("installed")), bool(p.get("connected")))
     return {
         "installed": any(p["installed"] for p in profiles),
         "connected": any(p["connected"] for p in profiles),
@@ -161,10 +179,18 @@ class HumanDomCapability(CapabilityModule):
         bridge, tap, fill = self._bridge, self._tap, self._fill
 
         @mcp.tool
-        async def human_dom_locate(query: str, css: str = "", max_results: int = 10, profile: str = "") -> dict:
+        async def human_dom_locate(query: str = "", css: str = "", max_results: int = 10, profile: str = "") -> dict:
             """只读 DOM 定位: 按文字/aria-label/placeholder(或 css)找元素, 返回屏幕坐标候选。
+
+            query 可省略（2026-11-28）：**只给 css 也能用** —— 返回该选择器命中的候选（含 text），
+            这是"无 CDP 时读任意选择器文本"的最便宜路径。query 与 css 都为空 → `bad_request`。
             省略 profile 时解析到当前活跃 operator profile(非硬 default); 成功带 resolved_profile。
             先 human_browser_open 并等页面 load。未命中/桥未连会建议改用 vision_locate。"""
+            query = (query or "").strip()
+            css = (css or "").strip()
+            if not query and not css:
+                return {"ok": False, "reason": "bad_request",
+                        "error": "query 与 css 至少给一个（两者都空会退化成'列出所有交互元素'，语义不明确）"}
             pid = resolve_profile_id(bridge, profile)
             r = await resolve_locate(bridge, query, css=css or None, max_results=max_results, profile_id=pid)
             r["resolved_profile"] = pid   # 成功/未命中/no_tab 都带, 与 tap/fill 统一可观测(catch 静默误解析)

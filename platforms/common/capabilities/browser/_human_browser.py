@@ -90,16 +90,24 @@ _HUMANDOM_DISABLE_FEATURES = ["LocalNetworkAccessChecks"]
 
 
 def _human_launch_args(binary: str, udd: str, pdir: "str | None", url: str,
-                       remote_debug: bool = False) -> list:
+                       remote_debug: bool = False, human_dom: "bool | None" = None) -> list:
     """构造带专用 user-data-dir 的 Chrome 启动参数(纯函数,可测)。
 
-    含首启抑制 flag(见 _FIRST_RUN_* 注释)。remote_debug=True(human_dom)时:
-    ① 加 `--remote-debugging-port=0`(临时端口 → DevToolsActivePort)供 CDP `Extensions.loadUnpacked`
-    确定性装扩展; ② 关 LocalNetworkAccessChecks 让 content script 直连 localhost 桥不被 PNA gate。
-    不加 --enable-automation → navigator.webdriver 仍 false; 本机 no-Origin 客户端才连得上 CDP,
-    moat 不破。所有 --disable-features 合并成一个 flag。url 保持最后一个位置参。"""
+    两个开关**故意分开**(2026-11-28 真机事故):
+    * ``human_dom``：是否要用 human_dom 扩展(决定是否关 LocalNetworkAccessChecks)。
+      这条 flag **不是自动化标志**，只影响"页面能否连 localhost 桥"；**与调试端口无关**。
+      以前把它绑在 remote_debug 上 ⇒ 无端口启动漏掉它 ⇒ content script 连不上桥（`no_tab_for_profile`）。
+    * ``remote_debug``：是否带 `--remote-debugging-port=0`（供 CDP 装扩展 / devtools 原语）。
+      **Chrome 158 实测：只要真绑上该端口，`navigator.webdriver` 就是 true** ——
+      所以生产 profile 必须不带它；带它只允许 setup/排障。
+    ``human_dom=None`` 时回退到 remote_debug（保持旧调用方语义）。
+
+    不加 --enable-automation（虽然它在 Chrome 158 上已不是 webdriver 的唯一来源）。
+    所有 --disable-features 合并成一个 flag。url 保持最后一个位置参。"""
+    if human_dom is None:
+        human_dom = bool(remote_debug)
     feats = list(_FIRST_RUN_DISABLE_FEATURES)
-    if remote_debug:
+    if human_dom:
         feats += _HUMANDOM_DISABLE_FEATURES
     args = [binary, f"--user-data-dir={udd}", *_FIRST_RUN_FLAGS,
             f"--disable-features={','.join(feats)}"]
@@ -232,10 +240,54 @@ def _probe_debug_port(udd: str, _open=urllib.request.urlopen, timeout: float = 1
     return None
 
 
+def _chrome_main_pid_for_udd(udd: str) -> "int | None":
+    """该 user-data-dir 的【主】chrome 进程 pid（无 --type= 的那个）；找不到返回 None。
+
+    为什么要它：无调试端口的实例（D 模式）没有 DevToolsActivePort，光靠端口探测会判成"没在跑"，
+    于是 human_browser_open 会再拉一个 —— **这正是切换无端口后最容易翻车的地方**。
+    用 psutil 读命令行匹配 --user-data-dir，与"端口文件存在"相比它是**进程存在**这个事实本身。
+    best-effort, 永不抛（psutil 缺失/权限不足都返回 None）。
+    """
+    try:
+        import psutil
+    except Exception:
+        return None
+    try:
+        target = os.path.normcase(os.path.abspath(os.path.expanduser(udd)))
+    except Exception:
+        return None
+    try:
+        for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+            info = proc.info or {}
+            name = (info.get("name") or "").lower()
+            if not name.startswith("chrome"):
+                continue
+            cmd = info.get("cmdline") or []
+            if any(str(a).lower().startswith("--type=") for a in cmd):
+                continue  # 只要有主进程
+            for a in cmd:
+                a = str(a)
+                if a.lower().startswith("--user-data-dir="):
+                    val = a.split("=", 1)[1].strip().strip('"')
+                    try:
+                        got = os.path.normcase(os.path.abspath(os.path.expanduser(val)))
+                    except Exception:
+                        continue
+                    if got == target:
+                        return int(info.get("pid") or 0) or None
+    except Exception:
+        return None
+    return None
+
+
 def _detect_reuse(key: str, udd: str, _probe=None) -> "dict | None":
     """该 profile 的 Chrome 是否已在运行? 已开返回 {'port': int|None, 'via': str}(warm), 否则 None(冷)。
-    先盘扫 debug 端点(跨重启 / human_dom 专用 profile 都可探到), 再退回进程内启动注册表(覆盖无 debug
-    端口的非 human_dom profile, 仅本 server 生命周期内)。命中进程内但进程已死 → 清掉陈旧记录、判冷。"""
+    探测顺序（都以"事实"为准，不看配置）：
+      ① 盘扫 debug 端点（跨重启、human_dom 旧模式都能探到）；
+      ② 进程内启动注册表（本 server 起过、无端口）；
+      ③ **无调试端口的外部实例**（D 模式：手工/别的进程起的）→ 按 `--user-data-dir` 匹配主进程 pid。
+    ③ 是 2026-11-28 无端口切换后必须有的：否则 open 会把"已在跑"判成"没在跑"再拉一个。
+    命中②③但进程已死 → 清陈旧记录、判冷。"""
     probe = _probe or _probe_debug_port
     port = probe(udd)
     if port is not None:
@@ -246,6 +298,9 @@ def _detect_reuse(key: str, udd: str, _probe=None) -> "dict | None":
             return {"port": None, "via": "in-process"}
         if proc is not None:  # 进程已死 → 丢弃陈旧记录, 判冷
             _LAUNCHED.pop(key, None)
+    pid = _chrome_main_pid_for_udd(udd)
+    if pid:
+        return {"port": None, "via": "profile-lock", "pid": pid}
     return None
 
 
@@ -336,7 +391,8 @@ class HumanBrowserCapability(CapabilityModule):
 
     def register(self, mcp) -> list[str]:
         @mcp.tool
-        def human_browser_open(url: str = "", profile: str = "", activate: bool = False) -> dict:
+        def human_browser_open(url: str = "", profile: str = "", activate: bool = False,
+                               debug_port: bool = False) -> dict:
             """启动/聚焦宿主真实 Chrome(**无 debug 端口、无自动化标志 → 零自动化痕迹**),可选打开 url。
             activate=False(默认)【不抢前台】(复用路径零重激活, 治 #188);即将在浏览器里动手前才传
             activate=True 把该 profile 的 Chrome 拉前台(见 using-human-browser 的"查→不对才拉"循环:
@@ -355,6 +411,12 @@ class HumanBrowserCapability(CapabilityModule):
             经 CDP `Extensions.loadUnpacked` 确定性装,零 GUI/零视觉;Chrome137+ 禁了 --load-extension,
             这是替代路径)。返回里 human_dom.ok=true 即已装好,导航到目标页后直接 human_dom_locate/tap/fill。
             全新 profile 首次连桥会弹 Chrome "本地网络访问"授权,点一次"允许"才连得上桥(见 skill)。
+
+            debug_port: **默认 False = 不带 `--remote-debugging-port`**（Chrome 158 实测：只要该端口真绑上,
+            `navigator.webdriver` 就是 true）。这是与 agent_browser 的核心区别: human_browser 用扩展桥拿 DOM,
+            不需要 CDP。传 True 只用于 setup/排障(例如需要 CDP 装扩展或 devtools 原语), 且请在结果里留痕。
+            ⚠️ 无端口模式下**不再自动装扩展**(装扩展要 CDP): 该 profile 必须事先手工 load unpacked 一次
+            (见 skills/.../browser-setup); 扩展没加载时 human_dom_* 会报未连接, 而不会偷偷补端口。
 
             幂等复用:对【专用 profile】,该 profile 的 Chrome 已在运行时本调用会复用现有窗口——
             不重启浏览器、不重装扩展、不新开标签,返回 reused:true。只首次冷启动 spawn+装扩展。
@@ -398,8 +460,11 @@ class HumanBrowserCapability(CapabilityModule):
                         ext_dir = _ensure_human_dom_ext(profile, self._bridge_port)  # auto-bake 扩展副本(缺则烤)
                         # 有 human_dom: 先起空页(不带目标 url), 装完扩展再经 CDP navigate 到 url ——
                         # content script 只在【新导航】时注入, 启动就带 url 会导致装好前页面已加载、脚本不注入。
-                        launch_url = "" if ext_dir else url
-                        args = _human_launch_args(binary, udd, pdir, launch_url, remote_debug=bool(ext_dir))
+                        # 无端口模式(debug_port=False)没有 CDP 可装扩展, 直接带 url 起(扩展应由 setup 事先装好)。
+                        launch_url = "" if (ext_dir and debug_port) else url
+                        args = _human_launch_args(binary, udd, pdir, launch_url,
+                                                  remote_debug=bool(ext_dir) and debug_port,
+                                                  human_dom=bool(ext_dir))
                         proc = subprocess.Popen(args, start_new_session=True,
                                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                         _record_launch(key, proc)  # 锁内登记 → 后续同 profile open 即探到热、跳过 spawn+装扩展
@@ -413,15 +478,21 @@ class HumanBrowserCapability(CapabilityModule):
                     return {
                         "ok": True, "opened": url or "(chrome)", "profile": key,
                         "reused": True, "reuse_via": warm["via"],
+                        "debug_port": bool(warm.get("port")), "webdriver_expected": bool(warm.get("port")),
                         "note": "该 profile 的 Chrome 已在运行, 复用现有窗口(未重启浏览器、未重装扩展、未新开标签)。"
                                 + _WARM_NAV_NOTE.get(nav, ""),
                         "maximized": acted, "activated": acted and activate,
                     }
                 # ── 冷路径(首开): 锁外做 CDP 装扩展/导航/最大化 ──
                 resp = {"ok": True, "opened": url or "(chrome)", "profile": key, "reused": False,
+                        "debug_port": bool(debug_port), "webdriver_expected": bool(debug_port),
                         "note": f"专用持久 profile 已启动(user-data-dir={udd});登录态跨 run 持久。"
                                 "真账号请固定同一 profile + 全程 human_browser(+human_dom)。"}
-                if ext_dir:
+                if ext_dir and not debug_port:
+                    resp["note"] += (" **无端口模式**: 未尝试 CDP 装扩展(装扩展需要调试端口, 而带端口会把 "
+                                     "navigator.webdriver 置 true)。若该 profile 尚未 load unpacked 过, "
+                                     "human_dom_* 会报未连接 —— 这是刻意 fail-closed, 不会偷偷补端口。")
+                elif ext_dir:
                     # 确定性装扩展: 起 Chrome 带临时 debug 端口, 经 CDP loadUnpacked 把烤好的副本装进该
                     # profile, 再 navigate 到目标 url —— 零 GUI/零视觉/零 DPI(Chrome137+ 禁 --load-extension 的替代)。
                     load = _maybe_load_human_dom(udd, ext_dir, navigate_url=url or None)

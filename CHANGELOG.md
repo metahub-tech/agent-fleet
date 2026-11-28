@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 变更
+
+- **`human_browser_open` 默认不带调试端口（D 模式）+ 三处配套修正**（2026-11-28 真机实测）：Chrome 158 上只要 `--remote-debugging-port` 真绑上，`navigator.webdriver` 就是 `true`（与扩展无关，.36/.88 双版本一致）。因此 `human_browser_open(..., debug_port=False)` **默认不带该端口**，返回值新增 `debug_port` / `webdriver_expected` 供留痕；`debug_port=True` 只用于 setup/排障。配套：
+  1. **LNA flag 与调试端口解耦**：`--disable-features=LocalNetworkAccessChecks` 以前只在 `remote_debug` 时加，导致无端口启动时 content script 连不上 `ws://127.0.0.1:<bridge>`（现场表现 `human_dom_locate` 返回 `no_tab_for_profile`）。现在按"是否启用 human_dom"决定，与端口无关。
+  2. **无 CDP 复用检测**：`_detect_reuse` 增加第三条路——按 `--user-data-dir` 匹配**主 Chrome 进程**（psutil）。此前只认 `DevToolsActivePort`，会把手工起的无端口实例判成"没在跑"而再拉一个。
+  3. **`human_dom_status` 三态**：每个 profile 新增 `state ∈ {not_installed, installed_but_not_loaded, connected}`，终结 `installed=true, connected=false` 的三义误读（装过没加载 / 被禁用 / 页面没连桥）。
+  4. **`human_dom_locate(query="")`**：允许只给 `css`（返回该选择器候选，含 text），`query` 与 `css` 都空 → `bad_request`。这是无 CDP 时"读任意选择器文本"最便宜的路径。
+
+> ⚠️ 破坏性变更（alpha 期允许）：默认不再自动经 CDP 装扩展——无端口模式装不了扩展，需该 profile 事先手工 `load unpacked` 一次；扩展未加载时 `human_dom_*` 报未连接而非偷偷补端口。
+
 ### 新增
 
 - **`devtools` 能力（可选）：CDP 直连四原语**（device-operator 社媒场景 P0 的前置底座）：`cdp_port`（端口/存活/失败原因，绝不自动重启浏览器）、`list_tabs`（标签清单；后台冻结标签记 `visibility:"unknown"` 且不挂死）、`activate_tab`（url 子串激活，多命中报 `PAGE_AMBIGUOUS` 不猜）、`eval_in_profile`（默认先激活；结果超限/不可序列化报错不截断）。底层把 `human_dom/_loader.py` 的 DevToolsActivePort 探测与最小 ws 客户端抽到共享的 `platforms/common/_cdp.py`（纯 stdlib，不加依赖），`human_dom` 行为不变。**默认关闭**：在 `platform.toml` 或本机 `.fleet/config.toml` 的 `[capabilities].enabled` 加 `"devtools"` 并重启 server 即启用（win/mac 各 +4 工具）。21 条单测覆盖 reason 枚举、不截断、后台标签语义与假 CDP 传输。配套 `scripts/smoke_devtools.py`（22 条纯判据单测）把上述契约变成**只读真机验收**：能力已启用 / 端口存活 / 标签形状与 1s 延迟 / eval 可读 / 超限不截断 / 激活后可见。
