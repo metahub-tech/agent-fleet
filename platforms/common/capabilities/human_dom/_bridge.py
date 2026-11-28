@@ -109,6 +109,38 @@ class DomBridge:
             with self._lock:
                 self._pending.pop(rid, None)
 
+    async def request(self, op: str, payload: dict, profile_id: str = "default",
+                      timeout: float = 5.0) -> dict:
+        """通用请求-应答：向该 profile 的活跃 client 发 {id, op, **payload} 并等 reply。
+
+        与 `locate` 共用 pending/future 与跨线程投递，只是 op 可扩展 —— 这样加 `read` /
+        `set_file` 不必再复制一遍 40 行跨线程代码（今晚已经因为"复制一份"出过两次错）。
+        """
+        deadline = timeout
+        while self._active(profile_id) is None and deadline > 0:
+            await asyncio.sleep(0.3); deadline -= 0.3
+        c = self._active(profile_id)
+        if c is None:
+            raise TimeoutError(f"no tab for profile {profile_id}")
+        rid = next(self._ids)
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        with self._lock:
+            self._pending[rid] = (fut, loop)
+        try:
+            msg = {"id": rid, "op": op}
+            msg.update(payload or {})
+            send_coro = c["ws"].send_json(msg)
+            if self._bridge_loop is not None:
+                await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(send_coro, self._bridge_loop))
+            else:
+                await send_coro
+            return await asyncio.wait_for(fut, timeout=max(deadline, 1.0))
+        finally:
+            with self._lock:
+                self._pending.pop(rid, None)
+
+
 def make_ws_route(bridge: "DomBridge"):
     from starlette.websockets import WebSocket
     async def handler(ws: "WebSocket"):

@@ -65,17 +65,115 @@ function matchAll(query, css, max){
 }
 function visibleSample(n){return [...document.querySelectorAll('a,button,[role],input,textarea,[aria-label],[aria-labelledby],img[alt]')]
   .slice(0,40).map(accessibleName).filter(Boolean).slice(0,n);}
+// ── read / set_file（W3，2026-11-28）─────────────────────────────────────────
+// 定位铁律不变：这里【只读】DOM；set_file 是唯一会改页面的 op，且只在调用方显式要求时执行。
+// frame：顶层 content script 可直接取同源 iframe 的 contentDocument；跨域明确报 cross_origin_frame。
+function readRoot(m){
+  const spec = m.frame;
+  if(spec === undefined || spec === null || spec === "") return {doc:document, url:location.href};
+  let fr = null;
+  try{
+    if(typeof spec === "number") fr = document.querySelectorAll("iframe")[spec];
+    else fr = document.querySelector(String(spec.selector || spec));
+  }catch(e){ return {error:"bad_frame_selector"}; }
+  if(!fr) return {error:"frame_not_found"};
+  let doc = null;
+  try{ doc = fr.contentDocument; }catch(e){ doc = null; }
+  if(!doc) return {error:"cross_origin_frame"};
+  return {doc, url: doc.URL || ""};
+}
+function nodesOf(root, sel){
+  try{ return [...root.querySelectorAll(sel)]; }catch(e){ return []; }
+}
+function isVisible(el){
+  try{ const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }catch(e){ return false; }
+}
+function domRead(m){
+  const sel = String(m.selector || "").trim();
+  if(!sel) return {ok:false, reason:"bad_request", error:"selector 必填"};
+  const rootInfo = readRoot(m);
+  if(rootInfo.error) return {ok:false, reason:rootInfo.error};
+  const doc = rootInfo.doc;
+  let els = nodesOf(doc, sel);
+  const f = m.filter || null;
+  if(f){
+    if(f.visible === true) els = els.filter(isVisible);
+    if(f.attr){
+      els = els.filter(el=>{
+        const v = el.getAttribute(String(f.attr));
+        if(v === null || v === undefined) return false;
+        if(f.nonEmpty && !String(v).trim()) return false;
+        if(f.equals !== undefined && String(v) !== String(f.equals)) return false;
+        return true;
+      });
+    }
+  }
+  const mode = String(m.mode || "text");
+  if(mode === "count" || mode === "exists"){
+    const matched = els.slice(0, 20).map(el=>({text:(el.innerText || el.textContent || "").trim().slice(0,80),
+      attr: f && f.attr ? el.getAttribute(String(f.attr)) : undefined}));
+    return {ok:true, count: els.length, matched, matched_total: els.length,
+            frame_url: rootInfo.url};
+  }
+  const el = els[0];
+  if(!el) return {ok:false, reason:"not_found", count:0, frame_url:rootInfo.url};
+  if(mode === "value") return {ok:true, value:String(el.value ?? ""), frame_url:rootInfo.url};
+  if(mode === "attr"){
+    const name = String(m.attr || (f && f.attr) || "");
+    if(!name) return {ok:false, reason:"bad_request", error:"mode=attr 需要 attr"};
+    return {ok:true, value:el.getAttribute(name), frame_url:rootInfo.url};
+  }
+  if(mode === "rect"){
+    const r = el.getBoundingClientRect();
+    return {ok:true, value:{left:r.left, top:r.top, width:r.width, height:r.height}, frame_url:rootInfo.url};
+  }
+  // text（默认）：返回**原始文本**，不做归一化、不替调用方数字数（口径是调用方的事）
+  const raw = String(el.innerText ?? el.textContent ?? "");
+  const limit = Number(m.max_chars || 20000);
+  return {ok:true, value: raw.slice(0, limit), length: Math.min(raw.length, limit),
+          total_length: raw.length, truncated: raw.length > limit, frame_url: rootInfo.url};
+}
+function domSetFile(m){
+  const sel = String(m.selector || "input[type=file]");
+  const all = nodesOf(document, sel).filter(el=>String(el.type || "").toLowerCase() === "file");
+  const idx = Number(m.index || 0);
+  const el = all[idx];
+  if(!el) return {ok:false, reason:"file_input_not_found", inputs: all.length};
+  let bytes;
+  try{
+    const bin = atob(String(m.b64 || ""));
+    bytes = new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+  }catch(e){ return {ok:false, reason:"bad_base64"}; }
+  const name = String(m.name || "upload.bin");
+  const file = new File([bytes], name, {type: String(m.mime || "application/octet-stream")});
+  const dt = new DataTransfer();
+  dt.items.add(file);
+  el.files = dt.files;
+  el.dispatchEvent(new Event("input", {bubbles:true}));
+  el.dispatchEvent(new Event("change", {bubbles:true}));
+  // files 必须是**塞完后从 input 读回**的值，不是我们传进去的数量
+  const got = el.files ? el.files.length : 0;
+  const first = got ? el.files[0] : null;
+  return {ok: got === 1, files: got, name: first && first.name, size: first && first.size,
+          upload_path: "synthetic_change"};
+}
 let ws = null;
 function connect(){
   ws = new WebSocket(`ws://127.0.0.1:${PORT}/dom-bridge`);
   ws.onopen = ()=> ws.send(JSON.stringify({type:"auth", token:TOKEN, profile_id:PROFILE_ID,
     tab_id:String(Date.now()), url:location.href, active:!document.hidden, focused:document.hasFocus()}));
   ws.onmessage = (ev)=>{
-    const m = JSON.parse(ev.data); if(m.op!=="locate") return;
-    const cands = matchAll(m.query, m.css, m.max_results||10);
-    ws.send(JSON.stringify(cands.length
-      ? {id:m.id, ok:true, candidates:cands, viewport:geom()}
-      : {id:m.id, ok:false, dom_candidates:visibleSample(8), viewport:geom()}));
+    const m = JSON.parse(ev.data);
+    if(m.op==="locate"){
+      const cands = matchAll(m.query, m.css, m.max_results||10);
+      ws.send(JSON.stringify(cands.length
+        ? {id:m.id, ok:true, candidates:cands, viewport:geom()}
+        : {id:m.id, ok:false, dom_candidates:visibleSample(8), viewport:geom()}));
+      return;
+    }
+    if(m.op==="read"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domRead(m)))); return; }
+    if(m.op==="set_file"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domSetFile(m)))); return; }
   };
   ws.onclose = ()=> setTimeout(connect, 1000);
 }

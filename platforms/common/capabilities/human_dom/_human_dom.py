@@ -197,6 +197,67 @@ class HumanDomCapability(CapabilityModule):
             return r
 
         @mcp.tool
+        async def human_dom_read(selector: str, mode: str = "text", attr: str = "",
+                                 profile: str = "", frame: str = "", frame_index: int = -1,
+                                 max_chars: int = 20000, filter_visible: bool = False,
+                                 filter_attr: str = "", filter_nonempty: bool = False) -> dict:
+            """只读读取：按选择器取**文本 / 计数 / 属性 / 矩形 / 存在性**（无 CDP 也能用）。
+
+            这是"7 项复验"的无端口通道：读正文、数 H2、数图片、取标题，**不需要 `eval`、不执行任意代码**。
+            - `mode`: `text`(默认，返回原始文本，**不做归一化、不替调用方数字数**，口径留给调用方) /
+              `value` / `count`(返回 `count`+`matched`+`matched_total`) / `attr`(需 `attr`) / `rect` / `exists`；
+            - `text` 返回 `{value, length, total_length, truncated}` —— **截断有标记，绝不静默截断**；
+            - `filter_visible=true`：只算可见元素（`rect` 宽高 > 0，用于排除 0×0 占位图）；
+            - `filter_attr` / `filter_nonempty`：按属性过滤（如只要 `src` 非空的 img）；
+            - `frame`：同源 iframe 的 CSS 选择器（如 CSDN 的 `iframe.cke_wysiwyg_frame`）或 `frame_index`
+              指定第 N 个 iframe；**跨域 iframe 不支持**（返回 `cross_origin_frame`），返回带 `frame_url`；
+            - 省略 `profile` 解析到当前活跃 operator profile。
+
+            失败原因（稳定枚举）：`not_found` / `bad_request` / `frame_not_found` / `cross_origin_frame` /
+            `no_tab_for_profile`（扩展未连桥）。
+            """
+            pid = resolve_profile_id(bridge, profile)
+            fr = frame if (frame or "").strip() else (int(frame_index) if int(frame_index) >= 0 else "")
+            payload = {"selector": selector, "mode": mode, "attr": attr, "max_chars": int(max_chars),
+                       "frame": fr,
+                       "filter": {"visible": bool(filter_visible), "attr": filter_attr or "",
+                                  "nonEmpty": bool(filter_nonempty)}}
+            try:
+                r = await bridge.request("read", payload, profile_id=pid, timeout=5.0)
+            except Exception as e:
+                return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
+                        "error": f"{type(e).__name__}: {e}"}
+            r["resolved_profile"] = pid
+            return r
+
+        @mcp.tool
+        async def human_dom_set_file(selector: str, content_b64: str, index: int = 0,
+                                     name: str = "upload.bin",
+                                     mime: str = "application/octet-stream",
+                                     profile: str = "") -> dict:
+            """把本地字节塞进页面的 `<input type=file>`（无 CDP；`input.files` 用 `DataTransfer` 构造）。
+
+            ⚠️ **保真度**：`change` 是**合成事件**（`isTrusted=false`），比"OS 点按钮 + 粘贴路径 + Enter"
+            更容易被识别成自动化。所以**发布类（风控敏感）优先 OS 对话框**，本工具用于批量/内部任务或
+            OS 路径不可用时兜底；结果固定带 `upload_path:"synthetic_change"` 供审计。
+
+            - `index`：同页多个 file input 时的序号（知乎有附件/正文图/封面三个）；
+            - `files` 是**塞完后从 input 读回**的数量，不是我们传进去的数量（`files===1` 才算成功）；
+            - 失败原因：`file_input_not_found` / `bad_base64` / `no_tab_for_profile`。
+            """
+            pid = resolve_profile_id(bridge, profile)
+            payload = {"selector": selector or "input[type=file]", "index": int(index),
+                       "b64": content_b64 or "", "name": name, "mime": mime}
+            try:
+                r = await bridge.request("set_file", payload, profile_id=pid, timeout=10.0)
+            except Exception as e:
+                return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
+                        "error": f"{type(e).__name__}: {e}"}
+            r["resolved_profile"] = pid
+            r.setdefault("upload_path", "synthetic_change")
+            return r
+
+        @mcp.tool
         async def human_dom_tap(query: str, nth: int = 0, css: str = "", profile: str = "") -> dict:
             """定位 + OS 级点击(locate+tap 合一缩小漂移窗)。省略 profile 解析到活跃 operator。"""
             pid = resolve_profile_id(bridge, profile)
