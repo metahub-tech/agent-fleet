@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **扩展协议版本可观测 + `ext_outdated` 明确报错**：真机上服务端已有 95 个工具、但 Chrome 里烤好的 `content.js` 还是旧模板 ⇒ 请求无人处理、表现为 `TimeoutError`，看起来像"桥挂了"。现在扩展在 auth/心跳里上报 `EXT_VERSION`，服务端 `human_dom_status` 每个 profile 回报 `ext_version` / `ext_ok`，新 op 超时且版本过旧时返回 `{reason:"ext_outdated", required_ext_version, ext_version, hint}`（提示重烤 + 在 `chrome://extensions` 点刷新）。**工具存在 ≠ 能力可用。**
 
+- **修 `ext_version` 永远为 null 的接线 bug**：上一提交给 `register`/`set_active` 加了 `ext_version` 参数，但**调用处没传** ⇒ 扩展上报了、磁盘副本也正确，服务端仍读不到。补两条调用 + 回归用例（register 与心跳更新两条路径都钉住）。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

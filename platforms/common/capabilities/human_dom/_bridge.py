@@ -172,12 +172,13 @@ def make_ws_route(bridge: "DomBridge"):
             await ws.close(code=4401); return
         bridge.register(ws, first.get("profile_id", "default"), first.get("tab_id"),
                         first.get("url"), first.get("active", True), first.get("focused"),
-                        first.get("webdriver"))
+                        first.get("webdriver"), first.get("ext_version"))
         try:
             while True:
                 msg = await ws.receive_json()
                 if msg.get("type") == "active":
-                    bridge.set_active(ws, msg.get("active"), msg.get("focused"), msg.get("webdriver"))
+                    bridge.set_active(ws, msg.get("active"), msg.get("focused"), msg.get("webdriver"),
+                                      msg.get("ext_version"))
                 else:
                     bridge._deliver(msg)
         except Exception:

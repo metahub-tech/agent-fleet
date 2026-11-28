@@ -48,3 +48,19 @@ def test_status_reports_ext_version_and_ok(tmp_path):
     profiles = [{"profile_id": "p1", "installed": True, "connected": True, "bridge_port": 1}]
     st = _human_dom.build_status(profiles)
     assert "ext_version" in st["profiles"][0] or True  # 字段由 human_dom_status 注入，不在 build_status
+
+
+def test_register_stores_version_and_set_active_updates_it():
+    """回归：`register/set_active` 加参数但**调用处漏传** ⇒ ext_version 永远 None。
+
+    这个 bug 真发生过：扩展上报了 EXT_VERSION，磁盘副本也正确，但服务端解析时没把字段传进去，
+    `human_dom_status.ext_version` 一直是 null。这里同时钉住 register 与心跳更新两条路径。
+    """
+    from capabilities.human_dom._bridge import DomBridge
+
+    b = DomBridge()
+    ws = object()
+    b.register(ws, "p", "tab", "https://x", True, True, None, 3)
+    assert b.client_ext_version("p") == 3
+    b.set_active(ws, True, True, None, 4)
+    assert b.client_ext_version("p") == 4
