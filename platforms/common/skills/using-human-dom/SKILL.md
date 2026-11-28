@@ -187,6 +187,27 @@ human_dom_status()
 2. **`read(mode="html")` 此前是静默降级**（扩展没有 html 模式，掉进 text 分支）——现在未知 mode 直接报
    `bad_request`，不再返回"看起来像结果"的东西。
 
+## 改了 content.js 之后：必须**重烤 + 重载**（否则工具会超时）
+
+真机事故（2026-11-28）：服务端已有 95 个工具，但 Chrome 里跑的还是旧 `content.js` 副本
+⇒ 新 op（scroll/read_images）发出去没人处理 ⇒ `TimeoutError`，**看起来像"桥挂了"**。
+
+正确姿势：
+
+```text
+1) 重烤该 profile 的扩展副本（服务端代码更新后必须做；模板 hash 变了）
+   prepare_extension("~/.fleet/human-dom-ext/<profile_id>", <bridge_port>, "<profile_id>")
+   （重烤会保留 loaded.json，不会把 installed 翻成 false）
+2) 在 chrome://extensions 里点该扩展的**刷新**（unpacked 会从磁盘重读，扩展 ID 不变；
+   **不需要**重新 load unpacked）
+3) 验证：curl 工具应正常返回；`human_dom_status` 的 `ext_version` 应等于 `EXT_VERSION`
+```
+
+**判据纪律**：`tools/list` 里有这个工具，**不等于**客户端实现了它。服务端现在会：
+- 扩展在 auth/心跳里上报 `ext_version`；
+- `human_dom_status` 每 profile 回报 `ext_version` / `ext_ok`；
+- 新 op 超时且版本不足 ⇒ `{reason:"ext_outdated", required_ext_version, ext_version, hint}`。
+
 ## 开销与轮询建议（真机实测）
 
 `human_dom_status()` 会扫描 `~/.fleet/human-dom-ext` 下**所有** profile 并逐个报
