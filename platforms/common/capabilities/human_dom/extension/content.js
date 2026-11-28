@@ -70,17 +70,20 @@ function visibleSample(n){return [...document.querySelectorAll('a,button,[role],
 // frame：顶层 content script 可直接取同源 iframe 的 contentDocument；跨域明确报 cross_origin_frame。
 function readRoot(m){
   const spec = m.frame;
-  if(spec === undefined || spec === null || spec === "") return {doc:document, url:location.href};
+  if(spec === undefined || spec === null || spec === "") return {doc:document, url:location.href, used:""};
   let fr = null;
   try{
     if(typeof spec === "number") fr = document.querySelectorAll("iframe")[spec];
     else fr = document.querySelector(String(spec.selector || spec));
   }catch(e){ return {error:"bad_frame_selector"}; }
   if(!fr) return {error:"frame_not_found"};
+  const used = (typeof spec === "number") ? ("#" + spec) : String(spec.selector || spec);
   let doc = null;
   try{ doc = fr.contentDocument; }catch(e){ doc = null; }
   if(!doc) return {error:"cross_origin_frame"};
-  return {doc, url: doc.URL || ""};
+  // 注意：iframe src="" 的 document.URL 会继承顶层 URL（CKEditor 4 就是这种），
+  // 所以 **frame_url 不能用来判断"是否真的进了 iframe"** —— 用 `frame_used` + 内容本身判。
+  return {doc, url: doc.URL || "", used};
 }
 function nodesOf(root, sel){
   try{ return [...root.querySelectorAll(sel)]; }catch(e){ return []; }
@@ -113,10 +116,11 @@ function domRead(m){
     const matched = els.slice(0, 20).map(el=>({text:(el.innerText || el.textContent || "").trim().slice(0,80),
       attr: f && f.attr ? el.getAttribute(String(f.attr)) : undefined}));
     return {ok:true, count: els.length, matched, matched_total: els.length,
-            frame_url: rootInfo.url};
+            frame_url: rootInfo.url, frame_used: rootInfo.used || "", in_frame: !!rootInfo.used};
   }
   const el = els[0];
-  if(!el) return {ok:false, reason:"not_found", count:0, frame_url:rootInfo.url};
+  if(!el) return {ok:false, reason:"not_found", count:0, frame_url:rootInfo.url,
+                 frame_used: rootInfo.used || "", in_frame: !!rootInfo.used};
   if(mode === "value") return {ok:true, value:String(el.value ?? ""), frame_url:rootInfo.url};
   if(mode === "attr"){
     const name = String(m.attr || (f && f.attr) || "");
@@ -131,7 +135,8 @@ function domRead(m){
   const raw = String(el.innerText ?? el.textContent ?? "");
   const limit = Number(m.max_chars || 20000);
   return {ok:true, value: raw.slice(0, limit), length: Math.min(raw.length, limit),
-          total_length: raw.length, truncated: raw.length > limit, frame_url: rootInfo.url};
+          total_length: raw.length, truncated: raw.length > limit, frame_url: rootInfo.url,
+          frame_used: rootInfo.used || "", in_frame: !!rootInfo.used};
 }
 function domSetFile(m){
   const sel = String(m.selector || "input[type=file]");
