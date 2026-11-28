@@ -19,6 +19,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 新增
 
+- **`human_dom_read(mode="rect")` 直接给屏幕坐标**：返回 `{viewport, screen:{center,box}, space:"screen"}`（与 `tap`/截图同空间）；换算失败时把 `space` 标成 `viewport`，**不假装成功**。用途：某些控件（如头条封面「单图/三图」的 label）不在 `locate` 的交互元素索引里、`locate` 命中 0，但有 CSS 选择器可定位——此时用 `read(mode="rect", selector=…)` 拿到可点坐标，比让每个调用方自己复算 `screenY + (outerH-innerH)` 可靠。
+
+### 修复
+
+- **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
+
+- **`run_actions` 白名单去掉 `file_get`**：它会把最多 4 MiB 的 base64 塞进**一个**批量响应，既撑爆上下文，也让其它步的结果被淹没。取字节应当是一次单独、有意识的调用；其余工具不受影响。
+- **macOS：AX 遍历加硬预算（与 Windows 的 UIA 预算对齐）**：`dump_ui` / `list_ui_elements` / `find_elements` / `tap_element` 的 AX 遍历此前**没有任何超时**——目标应用卡住（Electron a11y 阻塞、主线程死锁、超大树）时会把 MCP 请求线程拖住，工具调用永不返回。现在复用 `platforms/common/_uia_bounds.py` 的 `run_with_timeout`（与 Windows 同一套原语），超时返回 `{ok:false, reason:"uia_timeout", hint:…}` 并附 `ax_budget_s`，调用方直接降级到截图+坐标。`FLEET_AX_TIMEOUT`（默认 8s）可调。
+- **`eval_in_profile` 增加目标页选择（真机验收反馈）**：真账号 profile 有 33 个标签页时，`eval_in_profile` 没有指定目标页的参数、只能报 `page_ambiguous`，等于不可用。新增**可选** `url_part` / `target_id`（来自 `list_tabs`）：给了就精确命中，都不给时行为不变（唯一页自动选、多页报 ambiguous）。选页逻辑抽成 `pick_page()` 并有 5 条单测。
+- **验收脚本两处判据修正（同一次真机验收）**：① `smoke_ops` 的 UIA 延迟检查不认 FastMCP 对 `-> list[dict]` 的包装 `{"result": [...]}`，把 562ms 正常返回误判成失败；② `smoke_devtools` 现在**剥掉 `--profile` 两端的引号**（PowerShell 里 `--profile "..."` 会连引号一起传进去，导致 `port_file_missing`），并自动用 `list_tabs` 里第一个 http 页的 URL 作为 `url_part`。
+
+
+- **设备端「用一会就掉线」的根因修复（test-win11 实测）**：MCP session 只活在进程内存，任何重启都会让所有客户端 404。定位到两条叠加原因并修掉：
+  - 任务计划带 **每 5 分钟重复触发器**，而 launcher 启动即 `kill-stale` → 新实例杀旧 python、旧 launcher 再拉起、抢 8766 连崩退出、任务计划再拉（实测 70 秒 3 个 launcher）。触发器改为 **6 小时兜底**，launcher 增加 **单实例命名互斥体**（重复实例直接退出，不碰运行中的 python）。
+  - `ExecutionTimeLimit=PT72H` 会让健康服务每 72 小时被强杀一次 → 改为 **`PT0S`（不限时）**。
+- **新增会话审计日志** `platforms/common/_session_audit.py`（win/mac 默认开启）：每条 `/mcp` 请求写一行 JSONL 到 `~/.agent-fleet/session-audit.log`（时间 / 方法 / 客户端 IP / session 前 8 位 / 状态码 / 事件），事件分类为 `created` / `reused` / `expired_or_unknown` / `init_failed` / `bad_request` / `stream_*` / `terminated`。有了它，「某 agent 是重连了还是沿用了旧 session」可以直接从日志回答，不必再打断业务。5MB 轮转一份备份，写失败静默（审计不影响工具调用）。
+
+
 - **`human_dom_read` / `human_dom_set_file`：无 CDP 的读数与文件注入（D 模式关键拼图）**：切到"无端口 + 扩展"后，`eval_in_profile`（CDP）不可用，7 项复验与插图会全断。两个新工具补上：
   - `human_dom_read(selector, mode, ...)`：`text`（原始文本，返回 `length`/`total_length`/`truncated`，**截断有标记不静默**）/ `count`（含 `matched`、`matched_total`）/ `value` / `attr` / `rect` / `exists`；支持 `filter_visible`（排除 0×0 占位图）与 `filter_attr`；**支持同源 iframe**（`frame` 选择器或 `frame_index`，跨域明确 `cross_origin_frame`，返回 `frame_url`）。**不执行任意代码**——这是刻意选择：读文本/数节点不需要 eval，少一个原语少一分暴露面。
   - `human_dom_set_file(selector, content_b64, index, ...)`：`DataTransfer` 构造 `File` 写入 `input.files` 并派发 `input`/`change`；返回的 `files` 是**塞完后从 input 读回**的数量（`files===1` 才算成功），固定带 `upload_path:"synthetic_change"` 让"合成事件"可审计。**发布类优先 OS 对话框**（`change` 的 `isTrusted=false`）。
@@ -181,24 +199,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`_expectations.py` 的 win-device 期望工具数 91 → 93**：`build 6077889` 实测 core 51（原 49）+ agent_browser 29 + human_browser 1 + vision 3 + human_dom 5 + devtools 4 = **93**。这正是"期望值集中在一处"的用法：能力变了只改这一个数字，验证脚本随即对齐。
 
-### 新增
-
-- **`human_dom_read(mode="rect")` 直接给屏幕坐标**：返回 `{viewport, screen:{center,box}, space:"screen"}`（与 `tap`/截图同空间）；换算失败时把 `space` 标成 `viewport`，**不假装成功**。用途：某些控件（如头条封面「单图/三图」的 label）不在 `locate` 的交互元素索引里、`locate` 命中 0，但有 CSS 选择器可定位——此时用 `read(mode="rect", selector=…)` 拿到可点坐标，比让每个调用方自己复算 `screenY + (outerH-innerH)` 可靠。
-
-### 修复
-
-- **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
-
-- **`run_actions` 白名单去掉 `file_get`**：它会把最多 4 MiB 的 base64 塞进**一个**批量响应，既撑爆上下文，也让其它步的结果被淹没。取字节应当是一次单独、有意识的调用；其余工具不受影响。
-- **macOS：AX 遍历加硬预算（与 Windows 的 UIA 预算对齐）**：`dump_ui` / `list_ui_elements` / `find_elements` / `tap_element` 的 AX 遍历此前**没有任何超时**——目标应用卡住（Electron a11y 阻塞、主线程死锁、超大树）时会把 MCP 请求线程拖住，工具调用永不返回。现在复用 `platforms/common/_uia_bounds.py` 的 `run_with_timeout`（与 Windows 同一套原语），超时返回 `{ok:false, reason:"uia_timeout", hint:…}` 并附 `ax_budget_s`，调用方直接降级到截图+坐标。`FLEET_AX_TIMEOUT`（默认 8s）可调。
-- **`eval_in_profile` 增加目标页选择（真机验收反馈）**：真账号 profile 有 33 个标签页时，`eval_in_profile` 没有指定目标页的参数、只能报 `page_ambiguous`，等于不可用。新增**可选** `url_part` / `target_id`（来自 `list_tabs`）：给了就精确命中，都不给时行为不变（唯一页自动选、多页报 ambiguous）。选页逻辑抽成 `pick_page()` 并有 5 条单测。
-- **验收脚本两处判据修正（同一次真机验收）**：① `smoke_ops` 的 UIA 延迟检查不认 FastMCP 对 `-> list[dict]` 的包装 `{"result": [...]}`，把 562ms 正常返回误判成失败；② `smoke_devtools` 现在**剥掉 `--profile` 两端的引号**（PowerShell 里 `--profile "..."` 会连引号一起传进去，导致 `port_file_missing`），并自动用 `list_tabs` 里第一个 http 页的 URL 作为 `url_part`。
-
-
-- **设备端「用一会就掉线」的根因修复（test-win11 实测）**：MCP session 只活在进程内存，任何重启都会让所有客户端 404。定位到两条叠加原因并修掉：
-  - 任务计划带 **每 5 分钟重复触发器**，而 launcher 启动即 `kill-stale` → 新实例杀旧 python、旧 launcher 再拉起、抢 8766 连崩退出、任务计划再拉（实测 70 秒 3 个 launcher）。触发器改为 **6 小时兜底**，launcher 增加 **单实例命名互斥体**（重复实例直接退出，不碰运行中的 python）。
-  - `ExecutionTimeLimit=PT72H` 会让健康服务每 72 小时被强杀一次 → 改为 **`PT0S`（不限时）**。
-- **新增会话审计日志** `platforms/common/_session_audit.py`（win/mac 默认开启）：每条 `/mcp` 请求写一行 JSONL 到 `~/.agent-fleet/session-audit.log`（时间 / 方法 / 客户端 IP / session 前 8 位 / 状态码 / 事件），事件分类为 `created` / `reused` / `expired_or_unknown` / `init_failed` / `bad_request` / `stream_*` / `terminated`。有了它，「某 agent 是重连了还是沿用了旧 session」可以直接从日志回答，不必再打断业务。5MB 轮转一份备份，写失败静默（审计不影响工具调用）。
 
 ## [0.8.14-alpha] - 2026-11-23
 

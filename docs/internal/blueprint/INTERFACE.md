@@ -9,7 +9,7 @@ _由 `scripts/gen-blueprint-interface.sh` 从代码自动生成。各平台 MCP 
 
 源：`platforms/android/server/android_device_mcp.py`
 
-- `acquire(device: Annotated[Optional[str], Field(description="serial or alias; omit if only 1 phone or you've set a default")], holder_name: Annotated[str, Field(description="Human-readable identifier (e.g. 'agent-A', 'qjl-laptop')")]) -> dict`
+- `acquire(device: Annotated[Optional[str], Field(description="serial or alias; omit if only 1 phone or you've set a default")], holder_name: Annotated[str, Field(description="Human-readable identifier (e.g. 'agent-A', 'qjl-laptop')")], ttl_s: Annotated[int, Field(description='Optional short lease: expire this many seconds after acquire, regardless of activity (0 = idle-only).')]) -> dict`
 - `current_app(device: Annotated[str | None, Field(description="serial or alias; omit if only 1 phone or you've set a default")]) -> dict`
 - `deliver_staged(stage_id: Annotated[str | None, Field(description='已完成的分片暂存 id；与 url 二选一')], url: Annotated[str | None, Field(description='http/https 链接（主机后台下载）；与 stage_id 二选一')], device_path: Annotated[str | None, Field(description='设备目标路径；缺省 /sdcard/Download/<filename>')], install: Annotated[bool, Field(description='true=push 后 pm install（APK）')], make_visible: Annotated[bool, Field(description='图片则 push 后扫描进相册')], device: Annotated[str | None, Field(description='serial/alias；单机可省')]) -> dict`
 - `dump_ui(max_depth: Annotated[int, Field(ge=1, le=20, description='Max tree depth to walk')], device: Annotated[str | None, Field(description="serial or alias; omit if only 1 phone or you've set a default")]) -> dict`
@@ -46,7 +46,7 @@ _由 `scripts/gen-blueprint-interface.sh` 从代码自动生成。各平台 MCP 
 
 源：`platforms/ios/server/ios_device_mcp.py`
 
-- `acquire(device: Annotated[str | None, Field(description="udid or alias; omit if only 1 device or you've set a default")], holder_name: Annotated[str, Field(description="Human-readable identifier (e.g. 'agent-A')")]) -> dict`
+- `acquire(device: Annotated[str | None, Field(description="udid or alias; omit if only 1 device or you've set a default")], holder_name: Annotated[str, Field(description="Human-readable identifier (e.g. 'agent-A')")], ttl_s: Annotated[int, Field(description='Optional short lease: expire this many seconds after acquire, regardless of activity (0 = idle-only).')]) -> dict`
 - `activate_app(bundle_id: Annotated[str, Field(description='Bundle ID to bring to foreground (must be already running)')], device: Annotated[str | None, Field(description='udid or alias')]) -> dict`
 - `current_app(device: Annotated[str | None, Field(description='udid or alias')]) -> dict`
 - `device_info(device: Annotated[str | None, Field(description='udid or alias')]) -> dict`
@@ -82,7 +82,7 @@ _由 `scripts/gen-blueprint-interface.sh` 从代码自动生成。各平台 MCP 
 
 源：`platforms/macos/server/mac_device_mcp.py`
 
-- `acquire(holder_name: Annotated[str, Field(description="Human-readable identifier (e.g. 'agent-A', 'qjl-laptop')")]) -> dict`
+- `acquire(holder_name: Annotated[str, Field(description="Human-readable identifier (e.g. 'agent-A', 'qjl-laptop')")], ttl_s: Annotated[int, Field(description='Optional short lease: expire this many seconds after acquire, regardless of activity (0 = idle-only). Use 60-120 for a multi-step sequence you do not want to be interrupted.')]) -> dict`
 - `create_directory(path: Annotated[str, Field(description='Absolute directory path')]) -> dict`
 - `current_app() -> dict`
 - `dump_ui(max_depth: Annotated[Optional[int], Field(description='Max AX tree depth (1-15). Defaults to 6 if not specified.', ge=1, le=15)]) -> dict`
@@ -131,7 +131,7 @@ _由 `scripts/gen-blueprint-interface.sh` 从代码自动生成。各平台 MCP 
 
 源：`platforms/windows/server/win_device_mcp.py`
 
-- `acquire(holder_name: Annotated[str, Field(description="Human-readable identifier (e.g. 'agent-A', 'qjl-laptop')")]) -> dict`
+- `acquire(holder_name: Annotated[str, Field(description="Human-readable identifier (e.g. 'agent-A', 'qjl-laptop')")], ttl_s: Annotated[int, Field(description='Optional short lease: expire this many seconds after acquire, regardless of activity (0 = idle-only). Use 60-120 for a multi-step sequence you do not want to be interrupted.')]) -> dict`
 - `clipboard_set_html(content: Annotated[str, Field(description='HTML fragment to put on the clipboard (rich text, keeps headings/spacing)')], source_url: Annotated[str, Field(description='Optional SourceURL recorded in the CF_HTML header')], attempts: Annotated[int, Field(ge=1, le=5, description='Retry rounds when the clipboard is held by another process')], verify: Annotated[bool, Field(description='Read the clipboard back and require it to match before reporting ok')]) -> dict`
 - `create_directory(path: Annotated[str, Field(description='Absolute directory path')]) -> dict`
 - `current_app() -> dict`

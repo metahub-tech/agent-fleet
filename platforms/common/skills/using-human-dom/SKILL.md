@@ -173,6 +173,20 @@ human_dom_status()
 | DOM 不可达时 | 手动截图猜坐标 | 自动 suggest vision_locate (OCR) |
 
 
+## 新工具（2026-11-28，按真机缺口补的）
+
+| 工具 | 用途 |
+|---|---|
+| `human_dom_scroll_into_view(selector\|query)` | 把元素滚进视口；**滚完返回新的屏幕坐标**（别用滚动前的 rect 去点） |
+| `human_dom_read_images(selector, region?)` | 读区域内真图（img + CSS 背景图），带 `box`/`natural`/`src` —— 「封面设没设」靠它判，不靠文本 |
+| `human_dom_read(mode="html"\|"attrs", index=N)` | 按选择器取 innerHTML / 多属性；`index` 用于"选择器先命中装饰元素"的场景 |
+
+**判据纪律**（两条真机教训）：
+
+1. **文本常驻 DOM ≠ 状态未变**：公众号「拖拽或选择封面」一直存在，哪怕封面已设成图 ⇒ 用图片判据；
+2. **`read(mode="html")` 此前是静默降级**（扩展没有 html 模式，掉进 text 分支）——现在未知 mode 直接报
+   `bad_request`，不再返回"看起来像结果"的东西。
+
 ## 开销与轮询建议（真机实测）
 
 `human_dom_status()` 会扫描 `~/.fleet/human-dom-ext` 下**所有** profile 并逐个报
