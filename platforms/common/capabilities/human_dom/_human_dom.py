@@ -11,22 +11,28 @@ def _fill_snippet(text, n: int = 16) -> str:
     return (text or "").strip()[:n]
 
 
-async def _verify_fill(bridge, text, css, profile_id) -> bool:
-    """R2 回读校验(AgentHub #100): fill 后按【填入片段本身】再 locate, 某候选 visibleText 含该片段
-    才算真落字。**绝不只判「非空」**—— 空 ProseMirror 的占位串也在 innerText 里, 判非空会假成功。
-    永不抛(回读出错→视为未通过, 保守降级 vision)。"""
+async def _verify_fill(bridge, text, center, profile_id):
+    """回读校验：**必须锚定"被点到的那个元素"**，而不是"页面上某处出现了这段文字"。
+
+    2026-11-28 真机假绿：`fill` 把标题写进了正文（点错坐标），旧实现用"全页重新 locate 该片段"
+    做校验 ⇒ 在正文里找到片段 ⇒ `verified:true`。**回读对象错了，回读就成了"只要能找到就算对"**。
+    现在改为向 content script 发 `probe_at(screen_x, screen_y)`：它用 `elementFromPoint` 取出
+    **刚才点击位置上的元素**，返回该元素的 value/text/selector；只有它自己含片段才算落字。
+    永不抛（回读出错→视为未通过，保守降级 vision）。"""
     snip = _fill_snippet(text)
     if not snip:
-        return True  # 填空串无意义, 不拦
+        return True, {}  # 填空串无意义, 不拦
     try:
         await asyncio.sleep(0.4)  # 让编辑器处理完 paste 事件、DOM 落定再回读
-        r = await resolve_locate(bridge, snip, css=css, profile_id=profile_id, timeout=3.0)
+        probe = await bridge.request("probe_at", {"screen_x": center[0], "screen_y": center[1]},
+                                     profile_id=profile_id, timeout=3.0)
     except Exception:
-        return False
-    if not r.get("ok"):
-        return False
+        return False, {}
+    if not probe.get("ok"):
+        return False, probe
     low = snip.lower()
-    return any(low in (c.get("text") or "").lower() for c in r.get("candidates", []))
+    own = f"{probe.get('value') or ''}\n{probe.get('text') or ''}".lower()
+    return (low in own), probe
 
 
 async def _do_fill(bridge, tap, fill, query, text, css, pid) -> dict:
@@ -39,14 +45,23 @@ async def _do_fill(bridge, tap, fill, query, text, css, pid) -> dict:
                 "resolved_profile": pid, "suggest": "vision_locate"}
     x, y = r["candidates"][0]["center"]
     ix, iy = int(round(x)), int(round(y))
+    last_probe = {}
     for attempt in range(2):                 # 首次 + 至多重试一次
         tap(ix, iy)                          # 重试复用首次 center(不 re-locate, 避 R3 重排漂移)
         fill(text)
-        if await _verify_fill(bridge, text, css=css, profile_id=pid):
+        ok, probe = await _verify_fill(bridge, text, (x, y), profile_id=pid)
+        last_probe = probe or {}
+        if ok:
             return {"ok": True, "filled_at": [ix, iy], "verified": True,
+                    # 把"实际点到的元素"带回：selector/tag 证明写进了哪个元素，
+                    # vp/chrome_px/geom 用于核对坐标空间（viewpoint↔screen 的换算是否对）。
+                    "target": {k: last_probe.get(k) for k in
+                               ("tag", "selector", "vp", "chrome_px", "editable", "geom")},
                     "resolved_profile": pid, "retried": attempt > 0}
     return {"ok": False, "reason": "fill_verify_failed", "suggest": "vision_locate",
-            "filled_at": [ix, iy], "resolved_profile": pid}
+            "filled_at": [ix, iy],
+            "target": {k: last_probe.get(k) for k in ("tag", "selector", "vp", "chrome_px")},
+            "resolved_profile": pid}
 
 
 def _installed_on_disk(ext_subdir):

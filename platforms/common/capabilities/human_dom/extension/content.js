@@ -163,6 +163,45 @@ function domSetFile(m){
   return {ok: got === 1, files: got, name: first && first.name, size: first && first.size,
           upload_path: "synthetic_change"};
 }
+// screen→viewport 反算（与 _geom.viewport_to_screen 同一套常量：screenY + (outerH-innerH) + top）
+function screenToViewport(sx, sy){
+  const g = geom();
+  const chrome = (g.outerH - g.innerH);
+  return {x: Number(sx) - g.screenX, y: Number(sy) - g.screenY - chrome, chrome};
+}
+function cssPath(el){
+  try{
+    if(!el || el.nodeType !== 1) return "";
+    if(el.id) return "#" + el.id;
+    const parts = [];
+    let cur = el, depth = 0;
+    while(cur && cur.nodeType === 1 && depth < 4){
+      let part = cur.tagName.toLowerCase();
+      const parent = cur.parentElement;
+      if(parent){
+        const same = [...parent.children].filter(c => c.tagName === cur.tagName);
+        if(same.length > 1) part += ":nth-of-type(" + (same.indexOf(cur) + 1) + ")";
+      }
+      parts.unshift(part);
+      cur = parent; depth++;
+    }
+    return parts.join(" > ");
+  }catch(e){ return ""; }
+}
+// 锚定"被点到的那个元素"读取——fill 的回读必须用它，不能用"页面某处出现这段文字"
+function probeAt(m){
+  const p = screenToViewport(m.screen_x, m.screen_y);
+  let el = null;
+  try{ el = document.elementFromPoint(p.x, p.y); }catch(e){ el = null; }
+  if(!el) return {ok:false, reason:"no_element_at_point", vp:[p.x, p.y],
+                  geom:geom(), chrome_px:p.chrome};
+  const isEditable = !!el.isContentEditable ||
+    ["input","textarea"].includes(el.tagName.toLowerCase());
+  return {ok:true, tag: el.tagName.toLowerCase(), selector: cssPath(el),
+          value: (el.value === undefined ? null : String(el.value)),
+          text: String(el.innerText || el.textContent || "").slice(0, 4000),
+          editable: isEditable, vp: [p.x, p.y], chrome_px: p.chrome, geom: geom()};
+}
 let ws = null;
 function connect(){
   ws = new WebSocket(`ws://127.0.0.1:${PORT}/dom-bridge`);
@@ -180,6 +219,8 @@ function connect(){
     }
     if(m.op==="read"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domRead(m)))); return; }
     if(m.op==="set_file"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domSetFile(m)))); return; }
+    if(m.op==="probe_at"){ ws.send(JSON.stringify(Object.assign({id:m.id}, probeAt(m)))); return; }
+    if(m.op==="geom"){ ws.send(JSON.stringify(Object.assign({id:m.id}, {ok:true, geom:geom()}))); return; }
   };
   ws.onclose = ()=> setTimeout(connect, 1000);
 }
