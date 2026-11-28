@@ -452,11 +452,16 @@ def acquire(
         str,
         Field(description="Human-readable identifier (e.g. 'agent-A', 'qjl-laptop')"),
     ] = "anonymous",
+    ttl_s: Annotated[
+        int,
+        Field(description="Optional short lease: expire this many seconds after acquire, "
+                          "regardless of activity (0 = idle-only)."),
+    ] = 0,
     ctx: Context = None,
 ) -> dict:
     """Claim exclusive use of an Android device. Enforced per MCP session: only the acquiring session may use the device; your calls auto-renew it. Re-acquire to re-bind after a reconnect."""
     serial = _resolve_device(device, _get_session_default(ctx))
-    result = _state_registry.acquire(serial, holder_name, ctx_session_id(ctx))
+    result = _state_registry.acquire(serial, holder_name, ctx_session_id(ctx), ttl_s=int(ttl_s))
     result["device"] = serial
     return result
 

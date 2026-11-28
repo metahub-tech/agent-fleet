@@ -116,6 +116,12 @@ def acquire(
         str,
         Field(description="Human-readable identifier (e.g. 'agent-A', 'qjl-laptop')"),
     ] = "anonymous",
+    ttl_s: Annotated[
+        int,
+        Field(description="Optional short lease: expire this many seconds after acquire, "
+                          "regardless of activity (0 = idle-only). Use 60-120 for a "
+                          "multi-step sequence you do not want to be interrupted."),
+    ] = 0,
     ctx: Context = None,
 ) -> dict:
     """Claim exclusive use of this Mac test machine.
@@ -126,7 +132,7 @@ def acquire(
     lease (including browser / vision / human_dom tools). Re-acquiring with the
     same holder_name re-binds the lease after a reconnect.
     """
-    return _state_registry.acquire(_SERIAL, holder_name, ctx_session_id(ctx))
+    return _state_registry.acquire(_SERIAL, holder_name, ctx_session_id(ctx), ttl_s=int(ttl_s))
 
 
 @mcp.tool

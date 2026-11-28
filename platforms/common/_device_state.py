@@ -25,6 +25,7 @@ class Holder:
     acquired_at: datetime
     last_used_at: datetime
     session_id: Optional[str] = None   # MCP session that acquired it (enforcement key)
+    expires_at: Optional[datetime] = None   # ttl 硬上限（None=只受 idle 超时约束）
 
 
 def _default_clock() -> datetime:
@@ -58,7 +59,11 @@ class DeviceStateRegistry:
         return self._clock()
 
     def _is_idle_locked(self, holder: Holder) -> bool:
-        return (self._now() - holder.last_used_at) > self._idle_timeout
+        now = self._now()
+        # ttl 是**硬上限**：到点即过期，与有没有活动无关（短租约靠它兑现）
+        if holder.expires_at is not None and now >= holder.expires_at:
+            return True
+        return (now - holder.last_used_at) > self._idle_timeout
 
     def _maybe_expire_locked(self, serial: str) -> None:
         """Drop holder for serial if idle-expired."""
@@ -75,12 +80,17 @@ class DeviceStateRegistry:
     # Public API
     # ------------------------------------------------------------------
 
-    def acquire(self, serial: str, holder_name: str, session_id: Optional[str] = None) -> dict:
+    def acquire(self, serial: str, holder_name: str, session_id: Optional[str] = None,
+                ttl_s: int = 0) -> dict:
         """Try to claim `serial` for `holder_name` (bound to `session_id` when given).
 
         Re-acquiring with the same holder name is idempotent and **re-binds** the
         lease to the caller's session, so an agent that reconnected (new MCP
         session) recovers its own lease instead of being locked out.
+
+        `ttl_s` 给"短租约"：>0 时租约在 `acquired_at + ttl_s` **硬过期**（不管有没有活动）。
+        用途：连续多步操作（导航→滚动→点击）被别的 agent 抢断就前功尽弃；拿 60–120s 独占
+        跑完一段更划算。0（默认）= 只受 10 分钟 idle 约束。
         """
         if not serial:
             raise ValueError("serial must not be empty")
@@ -94,8 +104,12 @@ class DeviceStateRegistry:
                     acquired_at=now,
                     last_used_at=now,
                     session_id=session_id,
+                    expires_at=(now + timedelta(seconds=int(ttl_s))) if ttl_s else None,
                 )
-                return {"acquired": True, "holder": holder_name}
+                out = {"acquired": True, "holder": holder_name}
+                if ttl_s:
+                    out["ttl_seconds"] = int(ttl_s)
+                return out
             if existing.name == holder_name:
                 # Re-use object replacement since Holder is frozen
                 self._holders[serial] = Holder(
@@ -103,8 +117,12 @@ class DeviceStateRegistry:
                     acquired_at=existing.acquired_at,
                     last_used_at=now,
                     session_id=session_id if session_id is not None else existing.session_id,
+                    expires_at=(now + timedelta(seconds=int(ttl_s))) if ttl_s else existing.expires_at,
                 )
-                return {"acquired": True, "holder": holder_name, "note": "already yours"}
+                out = {"acquired": True, "holder": holder_name, "note": "already yours"}
+                if ttl_s:
+                    out["ttl_seconds"] = int(ttl_s)
+                return out
             idle = int((now - existing.last_used_at).total_seconds())
             return {
                 "acquired": False,
@@ -178,6 +196,7 @@ class DeviceStateRegistry:
                     acquired_at=existing.acquired_at,
                     last_used_at=self._now(),
                     session_id=bound,
+                    expires_at=existing.expires_at,   # **续租不得延长 ttl 硬上限**
                 )
                 return {"ok": True, "leased": True, "holder": existing.name, "renewed": True}
             idle = int((self._now() - existing.last_used_at).total_seconds())

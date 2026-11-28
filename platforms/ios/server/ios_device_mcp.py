@@ -380,11 +380,16 @@ def get_default_device(ctx: Context = None) -> dict:
 def acquire(
     device: Annotated[str | None, Field(description="udid or alias; omit if only 1 device or you've set a default")] = None,
     holder_name: Annotated[str, Field(description="Human-readable identifier (e.g. 'agent-A')")] = "anonymous",
+    ttl_s: Annotated[
+        int,
+        Field(description="Optional short lease: expire this many seconds after acquire, "
+                          "regardless of activity (0 = idle-only)."),
+    ] = 0,
     ctx: Context = None,
 ) -> dict:
     """Claim exclusive use of an iOS device. Enforced per MCP session: only the acquiring session may use the device; your calls auto-renew it. Re-acquire to re-bind after a reconnect."""
     udid = _resolve_device(device, _get_session_default(ctx))
-    r = _state_registry.acquire(udid, holder_name, ctx_session_id(ctx))
+    r = _state_registry.acquire(udid, holder_name, ctx_session_id(ctx), ttl_s=int(ttl_s))
     r["device"] = udid
     return r
 

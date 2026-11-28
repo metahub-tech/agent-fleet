@@ -19,7 +19,7 @@ CORE: dict[str, list[str]] = {
     "list_devices": [],
     "set_default_device": ["device?"],  # NB: substantive arg named `device`, same as the plumbing param the conformance check strips; mark optional so P0 arity stays correct. P3 may rename to `target_device`.
     "get_default_device": [],
-    "acquire": ["holder_name?"],
+    "acquire": ["holder_name?", "ttl_s?"],
     "release": [],
     "get_status": [],
     # 编排原语（2026-11 起四平台同语义）：硬超时/重试之外，这两条也要按公约被 conformance 覆盖

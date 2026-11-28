@@ -378,3 +378,26 @@ def test_all_status_reports_auto_release_in_seconds():
     reg.acquire("host", "tester")
     snap = reg.all_status()["host"]
     assert snap["auto_release_in_seconds"] == max(0, 600 - snap["idle_seconds"])
+
+
+# --- 短租约（ttl）：连续多步操作不被抢断 --------------------------------
+
+def test_acquire_with_ttl_expires_even_when_active():
+    """ttl 是硬上限：调用再频繁，到点也必须释放（否则短租约形同虚设）。"""
+    clock = _ManualClock()
+    reg = DeviceStateRegistry(clock=clock)
+    reg.acquire("s1", "agent-A", "sess-a", ttl_s=60)
+    clock.t += 30
+    assert reg.guard("s1", "sess-a")["leased"] is True   # 中途活动续 idle，租约仍在
+    clock.t += 31                                        # 累计 61s > ttl
+    # ttl 到点后**租约消失 = 设备变空闲**（guard 允许任何会话使用，但不再是 A 独占）
+    assert reg.guard("s1", "sess-a").get("leased") is False
+    assert reg.acquire("s1", "agent-B", "sess-b")["acquired"] is True
+
+
+def test_ttl_zero_keeps_idle_semantics():
+    clock = _ManualClock()
+    reg = DeviceStateRegistry(clock=clock)
+    reg.acquire("s1", "agent-A", "sess-a")
+    clock.t += 120
+    assert reg.guard("s1", "sess-a")["leased"] is True   # 无 ttl 时只受 idle 约束（10 分钟）

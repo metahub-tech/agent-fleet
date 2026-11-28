@@ -10,10 +10,9 @@ human_browser 1 + vision 3 + human_dom 5 + devtools 4）。把它硬编码在验
 
 #: 每台设备的期望工具面（运行时 `list_capabilities()` 的口径）。
 EXPECTED_TOOLS: dict[str, int] = {
-    # 2026-11-28 17:20 实测（build 6077889）：
-    # core 51 + agent_browser 29 + human_browser 1 + vision 3 + human_dom 5 + devtools 4 = 93
-    # （此前的 91 = core 49；新提交给 core 加了 2 个工具）
-    "test-win11": 93,
+    # **口径 = `tools/list` 实测条数**，不是 list_capabilities 各桶求和（两桶会有重叠）。
+    # 2026-11-28：build 6077889 实测 93；本轮新增 human_dom_scroll_into_view / human_dom_read_images ⇒ 95（部署后核对）。
+    "test-win11": 95,
 }
 
 #: 期望的 holder 字段是否已落地（审计升级后应为 True）
