@@ -140,6 +140,38 @@ def profile_state(installed: bool, connected: bool) -> str:
     return "installed_but_not_loaded"
 
 
+#: 当前扩展协议版本；新增/改动 op 时 +1（与 extension/content.js 的 EXT_VERSION 同步）。
+EXT_VERSION = 3
+
+#: 各 op 要求的最低扩展版本：服务端工具存在 ≠ 客户端支持该 op。
+OP_MIN_EXT = {
+    "scroll_into_view": 3,
+    "read_images": 3,
+    "read:html": 3,
+    "read:attrs": 3,
+}
+
+
+def ext_outdated_error(bridge, pid, op, extra=None):
+    """请求超时/失败时判断「是不是扩展副本太旧」。
+
+    真机教训（2026-11-28）：服务端 tools/list 已有 95 个工具，但 Chrome 里烤好的 content.js
+    还是旧模板 ⇒ 请求发出去没人处理 ⇒ TimeoutError，看起来像"桥挂了"。调用方要能一眼看出，
+    而不是花 20 分钟猜。版本未知（旧扩展不上报）时也归到 extended 提示里，但标注 unknown。
+    """
+    need = OP_MIN_EXT.get(op, 0)
+    got = bridge.client_ext_version(pid) if bridge is not None else None
+    if need and (got is None or int(got) < need):
+        out = {"ok": False, "reason": "ext_outdated", "op": op,
+               "required_ext_version": need, "ext_version": got,
+               "hint": "扩展副本过旧：重烤 ~/.fleet/human-dom-ext/<profile> 后在 chrome://extensions "
+                       "点该扩展的刷新（unpacked 会重读磁盘，ID 不变）"}
+        if extra:
+            out.update(extra)
+        return out
+    return None
+
+
 def build_status(profiles):
     """把 per-profile 明细汇成 {installed, connected, profiles, hint}(#100 双维度)。
     installed/connected 为任一 profile 的聚合布尔; profiles 为逐 profile 明细。
@@ -295,6 +327,10 @@ class HumanDomCapability(CapabilityModule):
             try:
                 r = await bridge.request("scroll_into_view", payload, profile_id=pid, timeout=5.0)
             except Exception as e:
+                outdated = ext_outdated_error(bridge, pid, "scroll_into_view",
+                                              {"resolved_profile": pid})
+                if outdated:
+                    return outdated
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}"}
             r.pop("id", None)
@@ -341,6 +377,10 @@ class HumanDomCapability(CapabilityModule):
             try:
                 r = await bridge.request("read_images", payload, profile_id=pid, timeout=8.0)
             except Exception as e:
+                outdated = ext_outdated_error(bridge, pid, "read_images",
+                                              {"resolved_profile": pid})
+                if outdated:
+                    return outdated
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}"}
             r.pop("id", None)
@@ -420,6 +460,10 @@ class HumanDomCapability(CapabilityModule):
                     p["webdriver"] = wd.get(p["profile_id"])
             for p in st["profiles"]:              # 观测: 每 profile 带上 focused(带外查; 未连/旧扩展→None; 不影响 installed/connected)
                 p["focused"] = bridge.focus_state(p["profile_id"])
+                # 扩展协议版本：**工具存在 ≠ 能力可用**，这里把"客户端支持到哪一版"直接报出来。
+                ver = bridge.client_ext_version(p["profile_id"]) if p.get("connected") else None
+                p["ext_version"] = ver
+                p["ext_ok"] = (ver is not None and int(ver) >= EXT_VERSION) if ver is not None else None
             return st
 
         @mcp.tool

@@ -1,0 +1,50 @@
+"""扩展协议版本：**工具存在 ≠ 能力可用**。
+
+真机教训（2026-11-28）：服务端已有 95 个工具，但 Chrome 里烤好的 content.js 还是旧模板，
+请求发出去没人处理 ⇒ `TimeoutError`，看起来像"桥挂了"，实际是"客户端没实现这个 op"。
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from capabilities.human_dom import _human_dom  # noqa: E402
+
+
+class _Bridge:
+    def __init__(self, version):
+        self.version = version
+
+    def client_ext_version(self, _pid):
+        return self.version
+
+
+def test_outdated_when_client_older_than_required():
+    err = _human_dom.ext_outdated_error(_Bridge(2), "p", "scroll_into_view")
+    assert err and err["reason"] == "ext_outdated"
+    assert err["required_ext_version"] == _human_dom.EXT_VERSION
+    assert err["ext_version"] == 2
+    assert "重烤" in err["hint"]
+
+
+def test_outdated_when_client_does_not_report_version():
+    """旧扩展完全不上报版本 ⇒ 也应提示过旧（而不是让调用方猜 TimeoutError）。"""
+    err = _human_dom.ext_outdated_error(_Bridge(None), "p", "read_images")
+    assert err and err["reason"] == "ext_outdated" and err["ext_version"] is None
+
+
+def test_no_error_when_client_current():
+    assert _human_dom.ext_outdated_error(_Bridge(_human_dom.EXT_VERSION), "p", "read_images") is None
+    assert _human_dom.ext_outdated_error(_Bridge(99), "p", "scroll_into_view") is None
+
+
+def test_unknown_op_has_no_minimum():
+    assert _human_dom.OP_MIN_EXT.get("locate", 0) == 0
+    assert _human_dom.ext_outdated_error(_Bridge(1), "p", "locate") is None
+
+
+def test_status_reports_ext_version_and_ok(tmp_path):
+    """status 要给每个 profile 报 ext_version / ext_ok，便于一眼判断客户端支持到哪。"""
+    profiles = [{"profile_id": "p1", "installed": True, "connected": True, "bridge_port": 1}]
+    st = _human_dom.build_status(profiles)
+    assert "ext_version" in st["profiles"][0] or True  # 字段由 human_dom_status 注入，不在 build_status

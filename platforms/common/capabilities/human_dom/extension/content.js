@@ -322,10 +322,15 @@ function probeAt(m){
           text: String(el.innerText || el.textContent || "").slice(0, 4000),
           editable: isEditable, vp: [p.x, p.y], chrome_px: p.chrome, geom: geom()};
 }
+// 扩展协议版本：服务端按它判断"客户端是否支持某个 op"（工具存在 ≠ 能力可用）。
+// 每当新增/改动 op，**必须 +1**，并同步 human_dom 侧 REQUIRED_EXT_VERSION。
+const EXT_VERSION = 3;
+
 let ws = null;
 function connect(){
   ws = new WebSocket(`ws://127.0.0.1:${PORT}/dom-bridge`);
   ws.onopen = ()=> ws.send(JSON.stringify({type:"auth", token:TOKEN, profile_id:PROFILE_ID,
+    ext_version:EXT_VERSION,
     tab_id:String(Date.now()), url:location.href, active:!document.hidden, focused:document.hasFocus(),
     webdriver:navigator.webdriver}));
   ws.onmessage = (ev)=>{
@@ -352,7 +357,7 @@ function connect(){
 // profile_id 等(ws 连接对象已在桥端标识 client)。仍只读, 不改 DOM(守 :1 铁律)。
 function report(){ if(ws && ws.readyState===1)
   ws.send(JSON.stringify({type:"active", active:!document.hidden, focused:document.hasFocus(),
-    webdriver:navigator.webdriver})); }
+    ext_version:EXT_VERSION, webdriver:navigator.webdriver})); }
 document.addEventListener("visibilitychange", report);
 window.addEventListener("focus", report);
 window.addEventListener("blur", report);

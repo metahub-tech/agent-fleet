@@ -16,18 +16,20 @@ class DomBridge:
         if not self._token: return True
         return hmac.compare_digest(str(first_frame.get("token","")), self._token)
 
-    def register(self, ws, profile_id, tab_id, url, active, focused=None, webdriver=None):
+    def register(self, ws, profile_id, tab_id, url, active, focused=None, webdriver=None,
+                 ext_version=None):
         with self._lock:
             self._clients.append({"ws": ws, "profile_id": profile_id or "default",
                                   "tab_id": tab_id, "url": url, "active": active,
                                   "focused": focused,   # None=旧扩展未上报(§6.4⑤); 前台检查带外查用, 不进 locate 派发
                                   "webdriver": webdriver,   # 实测 navigator.webdriver（None=旧扩展未上报）
+                                  "ext_version": ext_version,   # 扩展协议版本（None=旧扩展未上报）
                                   "last_active_ts": time.monotonic()})
     def unregister(self, ws):
         with self._lock:
             self._clients = [c for c in self._clients if c["ws"] is not ws]
 
-    def set_active(self, ws, active, focused=None, webdriver=None):
+    def set_active(self, ws, active, focused=None, webdriver=None, ext_version=None):
         """content script 报前后台/焦点切换 → 更新该 client 的 active(修多 tab 派发) 与 focused(前台检查)。
         focused=None 表示本帧未带该字段 → 不覆盖(不把已有值抹成 None)。"""
         with self._lock:
@@ -38,8 +40,15 @@ class DomBridge:
                         c["focused"] = focused
                     if webdriver is not None:
                         c["webdriver"] = bool(webdriver)
+                    if ext_version is not None:
+                        c["ext_version"] = ext_version
                     if active:
                         c["last_active_ts"] = time.monotonic()  # 最近活跃 → 省略 profile 解析优先它
+
+    def client_ext_version(self, profile_id):
+        """该 profile 活跃 client 上报的扩展协议版本；旧扩展/未连接返回 None。"""
+        c = self._active(profile_id)
+        return (c or {}).get("ext_version")
 
     def _active(self, profile_id):
         """同一 profile 多标签时选谁：**focused 优先**，其次 active，最后取第一个。
