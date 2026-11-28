@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`read_images` 的 `region` 修正为屏幕坐标 + 三级查找策略**：真机发现文档写"屏幕像素"而实现直接与 `getBoundingClientRect()`（视口）比较——页面滚动过就对不上，而滚动恰是该工具最常见用法（头条 `[class*=cover]` 恒为 0 张）。现在扩展先按 `screenX/screenY/chrome` 把 region 换算成视口再判。文档补三级策略：① `scroll_into_view` 取 `value.screen.box` 当 region（首选，不依赖 class 且解决懒加载）② selector（**别用 class 子串**）③ 整页 + 平台图床域名 + `box.width≥100` 兜底。
 
+- **扩展协议版本升到 4**：`read_images` 的 `region` 从"误按视口比较"改为"按屏幕坐标换算"属于**语义变更**，按自定规则（改动 op 语义即 +1）把 `EXTENSION_VERSION` 提升。`OP_MIN_EXT` 改为直接引用常量，避免两处数字漂移。**后果**：未刷新扩展的客户端调 `scroll_into_view` / `read_images` / `read(mode=html|attrs)` 会得到 `ext_outdated`（而不是超时）——这正好是给 operator 的自然验证场景。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

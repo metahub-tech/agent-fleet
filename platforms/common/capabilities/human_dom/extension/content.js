@@ -335,7 +335,7 @@ function probeAt(m){
 }
 // 扩展协议版本：服务端按它判断"客户端是否支持某个 op"（工具存在 ≠ 能力可用）。
 // 每当新增/改动 op，**必须 +1**，并同步 human_dom 侧 REQUIRED_EXT_VERSION。
-const EXT_VERSION = 3;
+const EXT_VERSION = 4;   // 4: read_images 的 region 改为按屏幕坐标换算（语义变更）
 
 let ws = null;
 function connect(){

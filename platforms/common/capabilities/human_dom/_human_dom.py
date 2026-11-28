@@ -155,14 +155,14 @@ def profile_state(installed: bool, connected: bool) -> str:
 
 
 #: 当前扩展协议版本；新增/改动 op 时 +1（与 extension/content.js 的 EXT_VERSION 同步）。
-EXT_VERSION = 3
+EXT_VERSION = 4
 
 #: 各 op 要求的最低扩展版本：服务端工具存在 ≠ 客户端支持该 op。
 OP_MIN_EXT = {
-    "scroll_into_view": 3,
-    "read_images": 3,
-    "read:html": 3,
-    "read:attrs": 3,
+    "scroll_into_view": EXT_VERSION,
+    "read_images": EXT_VERSION,
+    "read:html": EXT_VERSION,
+    "read:attrs": EXT_VERSION,
 }
 
 
