@@ -17,10 +17,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > ⚠️ 破坏性变更（alpha 期允许）：默认不再自动经 CDP 装扩展——无端口模式装不了扩展，需该 profile 事先手工 `load unpacked` 一次；扩展未加载时 `human_dom_*` 报未连接而非偷偷补端口。
 
-### 修复
-
-- **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
-
 ### 新增
 
 - **`human_dom_read` / `human_dom_set_file`：无 CDP 的读数与文件注入（D 模式关键拼图）**：切到"无端口 + 扩展"后，`eval_in_profile`（CDP）不可用，7 项复验与插图会全断。两个新工具补上：
@@ -186,6 +182,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`_expectations.py` 的 win-device 期望工具数 91 → 93**：`build 6077889` 实测 core 51（原 49）+ agent_browser 29 + human_browser 1 + vision 3 + human_dom 5 + devtools 4 = **93**。这正是"期望值集中在一处"的用法：能力变了只改这一个数字，验证脚本随即对齐。
 
 ### 修复
+
+- **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
 
 - **`run_actions` 白名单去掉 `file_get`**：它会把最多 4 MiB 的 base64 塞进**一个**批量响应，既撑爆上下文，也让其它步的结果被淹没。取字节应当是一次单独、有意识的调用；其余工具不受影响。
 - **macOS：AX 遍历加硬预算（与 Windows 的 UIA 预算对齐）**：`dump_ui` / `list_ui_elements` / `find_elements` / `tap_element` 的 AX 遍历此前**没有任何超时**——目标应用卡住（Electron a11y 阻塞、主线程死锁、超大树）时会把 MCP 请求线程拖住，工具调用永不返回。现在复用 `platforms/common/_uia_bounds.py` 的 `run_with_timeout`（与 Windows 同一套原语），超时返回 `{ok:false, reason:"uia_timeout", hint:…}` 并附 `ax_budget_s`，调用方直接降级到截图+坐标。`FLEET_AX_TIMEOUT`（默认 8s）可调。
