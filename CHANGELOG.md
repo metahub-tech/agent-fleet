@@ -55,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **掘金封面不需要原生对话框（`set_file(index=1)` 直接成功）；图床白名单教训升级**：正文图 input 是 `index=0`（hidden），封面是 `index=1`，`set_file` 直接成功 ⇒ `native_file_dialog_set_path` 对掘金降为 P2（但它的 `dialog_not_found` 枚举修复对其他平台仍有用）。另：**图床白名单必须按实测到的 src 具体域名写**——按主域猜会误命中（`lf-web-assets.juejin.cn` 178×16 图标）、凭印象裁剪子域会漏（`p0-xtjj-private.juejin.cn`）；掘金封面判据还必须在**面板打开时**取（面板关闭后 DOM 里没有封面图）。
 
+- **记为里程碑：五平台就绪检查（操作员侧 `check-publish-ready.py`）全部可达 8/8 或 6/6**，其中头条需**同一会话一次做完**（草稿 F5 即丢）、掘金封面判据须在**面板打开时**取。playbook 新增 §5.6 状态表与头条一次性流程，并记录 `verify_inconclusive` 的真机验证：标题 fill 报 inconclusive 但 `read` 一致（**不谎报成功、也不诱导重试**）。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
