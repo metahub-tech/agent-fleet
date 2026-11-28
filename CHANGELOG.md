@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **状态层区分「扩展连着」与「有可用标签页」**：真机发现服务重启后已打开页面的 content script 不会重连 ⇒ `connected=true` 但调用报 `no_tab_for_profile`（按 F5 即恢复）。`human_dom_status` 现每 profile 回报 **`tabs_connected`** 与 `tabs[]`（url/active/focused），并在"连了但 0 tab"时附 `desync_hint`；4 处 `no_tab_for_profile` 分支统一加 `hint:"先 F5 刷新目标任务页"`。playbook 与 skill 补纪律：**重启后先刷新目标页再操作**。
 
+- **写清 `ext_outdated` 的适用边界与"四步生效顺序"**（真机纠正）：`ext_ok == false` 才是"版本落后"的**通用**判据；`ext_outdated` 只在该 op 是**新版独有**时出现——老版本已实现该 op 时调用照常成功，**不会**报它（别把"没报"当"版本没问题"）。另记录生效顺序：**重烤 → `chrome://extensions` 重载 → 目标页 F5 → 再验证**（扩展重载不会让已打开页面重建 content script，与服务重启需 F5 同根因）。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

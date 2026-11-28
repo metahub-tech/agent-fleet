@@ -199,6 +199,17 @@ human_dom_fill(...)             → {"ok":false,"reason":"target_not_editable"} 
 2. **`read(mode="html")` 此前是静默降级**（扩展没有 html 模式，掉进 text 分支）——现在未知 mode 直接报
    `bad_request`，不再返回"看起来像结果"的东西。
 
+### 判定"扩展是不是落后"的正确顺序（真机 2026-11-28）
+
+| 信号 | 含义 | 使用边界 |
+|---|---|---|
+| `human_dom_status.ext_ok == false` | **版本落后**的通用判据（扩展上报 < 服务端 `EXT_VERSION`） | 每次都该看它 |
+| `{reason:"ext_outdated"}` | **只在这个 op 是"新版本才有的"时**触发 | 老版本已实现该 op ⇒ 调用照常成功，**不会**报 ext_outdated —— 别把"没报"当成"版本没问题" |
+
+**生效顺序（缺一步都白做）**：`重烤副本` → `chrome://extensions` 点 ↻ → **目标页 F5** → 再验证。
+原因：content script 的生命周期跟着**页面**走，扩展重载不会让已打开的页面重建脚本连接
+（和服务重启后需要 F5 是同一个根因）。
+
 ## 改了 content.js 之后：必须**重烤 + 重载**（否则工具会超时）
 
 真机事故（2026-11-28）：服务端已有 95 个工具，但 Chrome 里跑的还是旧 `content.js` 副本

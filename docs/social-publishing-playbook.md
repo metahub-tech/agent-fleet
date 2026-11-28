@@ -342,6 +342,17 @@ human_dom_read_images(selector="<封面容器>") → 看 images[].box / natural�
 | 头条 | `<img>` | img 计数 + `src` 域名 | — |
 | CSDN | `<img>` 但**懒加载** | **先 `scroll_into_view` 再 `read_images`**（实测：`i-blog.csdnimg.cn/direct/…`，`box=160px`） | 未滚动时区域未渲染 ⇒ 返回 0 张，会被误读成"没设" |
 
+### ⚠️ 更新扩展后的生效顺序：重烤 → 扩展重载 → **目标页 F5**
+
+真机（2026-11-28）：`chrome://extensions` 点 ↻ 之后，`human_dom_status` 仍报 `ext_version=3 / ext_ok=false`；
+**再对目标页按 F5** 才变成 `ext_version=4 / ext_ok=true`。
+
+⇒ 四步缺一不可：**重烤副本 → 扩展重载 → 目标页 F5 → 再验证**。
+根因：content script 的生命周期跟着页面走（与服务重启后需 F5 同一根因）。
+
+**版本判据**：`ext_ok == false` 是"落后"的通用信号；`ext_outdated` 只在该 op 为新版独有时出现
+（老版本已实现该 op 时调用照常成功，不会报）。
+
 ### ⚠️ 服务重启后：先按 F5 刷新目标任务页
 
 真机（2026-11-28）：服务重启后，**已打开的标签页里 content script 不会自动重连**，表现为
