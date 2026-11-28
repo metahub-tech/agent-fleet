@@ -48,9 +48,15 @@ def test_set_active_updates_focused():
     assert b.focus_state("op-x") is True
 
 
-def test_focused_does_not_break_active_dispatch():
-    # 分离守卫: focused 存取不改 _active 的派发(仍按 active 选)
+def test_focused_client_wins_active_dispatch():
+    """2026-11-28 起语义：`_active` **focused 优先**（多标签同 profile 时防漂移）。
+
+    此前是"只看 active"，但多个标签可以同时 !hidden、只有一个真正持有焦点，
+    盲操作会在错的页面上点击。这里钉住新语义：focused=True 的那个胜出，
+    即使它不是 active。
+    """
     b = DomBridge()
-    _reg(b, "op-x", active=False, focused=True)
-    c = _reg(b, "op-x", active=True, focused=False)
-    assert b._active("op-x")["ws"] is c      # 选 active=True 那个, 与 focused 无关
+    focused_ws = _reg(b, "op-x", active=False, focused=True)
+    active_ws = _reg(b, "op-x", active=True, focused=False)
+    chosen = b._active("op-x")["ws"]
+    assert chosen is focused_ws and chosen is not active_ws

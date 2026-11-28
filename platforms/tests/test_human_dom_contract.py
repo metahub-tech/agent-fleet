@@ -45,8 +45,12 @@ def test_port_file_naming_matches_docs():
     assert '~/.fleet/dom-bridge-{mcp_port}.port' in _source("_portfile.py")
 
 
-def test_registers_five_tools():
-    """`list_capabilities` 的 human_dom 分桶应是 5 个工具（README/文档按 5 写）。
+def test_registers_expected_tools():
+    """`list_capabilities` 的 human_dom 分桶必须与**实际注册**的工具一致。
+
+    历史：这里曾按 5 个写死，但 `read` / `set_file` 两个工具早已注册却漏在清单里
+    （元数据少报 2 个）；2026-11-28 又新增 `scroll_into_view`。现在按实际集合钉死，
+    并同时约束"清单长度 == 装饰器数量"，防止再次出现"注册了但没上报"。
 
     注意注册形态：这里是 `@mcp.tool` 直接挂在函数上（AST 里 decorator 是 `ast.Attribute`，
     func 才是 `mcp`），与 `@mcp.tool\ndef x()` 的写法等价；按 `@mcp.tool` 出现次数 + 
@@ -58,8 +62,19 @@ def test_registers_five_tools():
     assert tool_funcs == {
         "human_dom_locate", "human_dom_tap", "human_dom_fill",
         "human_dom_status", "human_dom_focused",
+        "human_dom_read", "human_dom_set_file", "human_dom_scroll_into_view",
+        "human_dom_read_images",
     }, f"human_dom 工具名变了：{sorted(tool_funcs)}"
-    assert source.count("@mcp.tool") == 5, "装饰器数量与工具函数数量不一致"
+    assert source.count("@mcp.tool") == len(tool_funcs), "装饰器数量与工具函数数量不一致"
+    assert len(_registered_names()) == len(tool_funcs), (
+        "list_capabilities 元数据与注册的工具数不一致（注册了却没上报）")
+
+def _registered_names():
+    """从 `register()` 末尾的 return 列表里取上报的工具名（列表可跨行）。"""
+    source = _source("_human_dom.py")
+    m = re.search(r"return \[(.*?)\]", source, re.S)
+    assert m, "找不到 register() 的上报名单"
+    return re.findall(r'"(human_dom_\w+)"', m.group(1))
     assert ast.parse(source).body  # 语法仍可解析
 
 

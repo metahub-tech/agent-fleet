@@ -133,7 +133,7 @@ def test_do_fill_retries_once_then_succeeds(monkeypatch):
         return {"ok": True, "candidates": [{"center": [30, 40]}]}
     monkeypatch.setattr(_human_dom, "resolve_locate", fake_resolve)
     seq = iter([False, True])                       # 首次 verify 失败, 重试成功
-    async def fake_verify(bridge, text, css, profile_id): return next(seq)
+    async def fake_verify(bridge, text, css, profile_id): return (next(seq), {})
     monkeypatch.setattr(_human_dom, "_verify_fill", fake_verify)
     taps = []
     r = asyncio.run(_human_dom._do_fill(object(), lambda x, y: taps.append((x, y)),
@@ -147,7 +147,7 @@ def test_do_fill_both_fail_returns_verify_failed(monkeypatch):
     async def fake_resolve(bridge, q, css=None, profile_id="default", timeout=3.0):
         return {"ok": True, "candidates": [{"center": [30, 40]}]}
     monkeypatch.setattr(_human_dom, "resolve_locate", fake_resolve)
-    async def fake_verify(bridge, text, css, profile_id): return False
+    async def fake_verify(bridge, text, css, profile_id): return (False, {})
     monkeypatch.setattr(_human_dom, "_verify_fill", fake_verify)
     taps = []
     r = asyncio.run(_human_dom._do_fill(object(), lambda x, y: taps.append((x, y)),

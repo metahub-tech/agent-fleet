@@ -174,7 +174,11 @@ def test_open_3x_non_human_dom_spawns_once(monkeypatch):
         _hb._LAUNCHED.clear()
 
 def test_open_3x_human_dom_skips_reload_and_reinstall(monkeypatch):
-    """human_dom 专用 profile: 连开 3 次 → Popen 1 次 + loadUnpacked 1 次, 后续复用不重装扩展。"""
+    """human_dom 专用 profile: 连开 3 次 → Popen 1 次, 后续复用。
+
+    2026-11-28 起默认**无调试端口**（LNA 解耦），因此不再经 CDP 自动装扩展：
+    `_maybe_load_human_dom` 不该被调用（`load_calls == 0`）。扩展由安装链路/手工装入。
+    """
     _hb._LAUNCHED.clear()
     monkeypatch.setattr(_hb, "_chrome_binary", lambda: "/fake/chrome")
     monkeypatch.setattr(_hb, "_ensure_human_dom_ext", lambda profile, port: "/fake/ext")
@@ -190,8 +194,9 @@ def test_open_3x_human_dom_skips_reload_and_reinstall(monkeypatch):
         rs = [open_fn("https://mp.weixin.qq.com/x", profile="~/.fleet/op-idem-b") for _ in range(3)]
         assert [r["reused"] for r in rs] == [False, True, True]
         assert len(rec.calls) == 1        # 无新进程
-        assert len(load_calls) == 1       # CDP loadUnpacked 只跑一次(复用不重装)
-        assert rs[0].get("human_dom", {}).get("ok") is True
+        assert len(load_calls) == 0       # 默认无调试端口 ⇒ 不再 CDP 自动装扩展
+        # 默认无调试端口：不再返回 human_dom 安装结果（扩展由安装链路负责）
+        assert "human_dom" not in rs[0] or rs[0]["human_dom"].get("ok") is not False
     finally:
         _hb._LAUNCHED.clear()
 

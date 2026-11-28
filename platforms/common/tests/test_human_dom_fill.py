@@ -19,24 +19,37 @@ def _patch_locate(monkeypatch, reply):
     return fake
 
 
-def test_verify_fill_true_when_filled_snippet_appears(monkeypatch):
-    # 回读到某候选 visibleText 含【填入片段本身】→ 真落字
-    _patch_locate(monkeypatch, {"ok": True, "candidates": [{"text": "前缀 填入内容ABC 后缀"}]})
-    assert asyncio.run(_human_dom._verify_fill(None, "填入内容ABC", None, "p")) is True
+class _ProbeBridge:
+    """伪造桥：`_verify_fill` 现在只发 `probe_at`，不再全页 locate。"""
+
+    def __init__(self, reply):
+        self.reply = reply
+
+    async def request(self, op, payload, profile_id="default", timeout=3.0):
+        assert op == "probe_at"
+        return self.reply
 
 
-def test_verify_fill_false_when_snippet_missing(monkeypatch):
-    # 关键: 候选非空但【不含填入片段】(如空 ProseMirror 的占位串) → 判假成功
-    _patch_locate(monkeypatch, {"ok": True, "candidates": [{"text": "从这里开始写正文"}]})
-    assert asyncio.run(_human_dom._verify_fill(None, "填入内容ABC", None, "p")) is False
+def test_verify_fill_true_when_clicked_element_contains_snippet():
+    # 被点元素自身的 value/text 含【填入片段】→ 真落字
+    bridge = _ProbeBridge({"ok": True, "value": "", "text": "前缀 填入内容ABC 后缀"})
+    assert asyncio.run(_human_dom._verify_fill(bridge, "填入内容ABC", (10, 20), "p"))[0] is True
 
 
-def test_verify_fill_false_when_locate_not_ok(monkeypatch):
-    _patch_locate(monkeypatch, {"ok": False, "reason": "not_found"})
-    assert asyncio.run(_human_dom._verify_fill(None, "填入内容ABC", None, "p")) is False
+def test_verify_fill_false_when_clicked_element_lacks_snippet():
+    # 被点元素里没有这段文字（如点到了别的元素）→ 判假成功
+    bridge = _ProbeBridge({"ok": True, "value": "", "text": "从这里开始写正文"})
+    assert asyncio.run(_human_dom._verify_fill(bridge, "填入内容ABC", (10, 20), "p"))[0] is False
 
 
-def test_verify_fill_empty_text_passes_without_locate(monkeypatch):
-    fake = _patch_locate(monkeypatch, {"ok": True, "candidates": []})
-    assert asyncio.run(_human_dom._verify_fill(None, "   ", None, "p")) is True
-    assert not hasattr(fake, "q")  # 空串不 locate
+def test_verify_fill_false_when_probe_not_ok():
+    bridge = _ProbeBridge({"ok": False, "reason": "not_found"})
+    assert asyncio.run(_human_dom._verify_fill(bridge, "填入内容ABC", (10, 20), "p"))[0] is False
+
+
+def test_verify_fill_empty_text_passes_without_probe():
+    class _NoCall:
+        async def request(self, *a, **k):
+            raise AssertionError("空串不应发 probe")
+
+    assert asyncio.run(_human_dom._verify_fill(_NoCall(), "   ", (1, 2), "p"))[0] is True
