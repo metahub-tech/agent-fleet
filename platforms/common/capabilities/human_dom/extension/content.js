@@ -91,6 +91,83 @@ function nodesOf(root, sel){
 function isVisible(el){
   try{ const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }catch(e){ return false; }
 }
+function scrollTarget(m){
+  // 支持 selector（css）或 query（可见文本，取**面积最小**的命中，通常是最内层那个）
+  const sel = String(m.selector || "").trim();
+  if(sel){ try{ return document.querySelector(sel); }catch(e){ return null; } }
+  const q = String(m.query || "").trim().toLowerCase();
+  if(!q) return null;
+  let best = null, bestArea = Infinity;
+  for(const el of document.querySelectorAll("body *")){
+    const txt = (el.innerText || el.textContent || "").trim();
+    if(!txt || !txt.toLowerCase().includes(q)) continue;
+    const r = el.getBoundingClientRect();
+    if(r.width <= 0 || r.height <= 0) continue;
+    const area = r.width * r.height;
+    if(area < bestArea){ best = el; bestArea = area; }
+  }
+  return best;
+}
+function domReadImages(m){
+  // 读"人能看到的那件事"：页面/区域内有哪些**真图片**（img + CSS 背景图），带 box 与自然尺寸。
+  // 为什么不能只靠文本判据：公众号"拖拽或选择封面"这段文案**一直存在于 DOM**（哪怕封面已设成图），
+  // 用文本判断会误判"没设"；骨架占位也可能是 img。判据要锚在"区域里是否出现真图"上。
+  const scope = (function(){
+    const sel = String(m.selector || "").trim();
+    if(!sel) return document;
+    try{ return document.querySelector(sel); }catch(e){ return null; }
+  })();
+  if(!scope) return {ok:false, reason:"not_found"};
+  const region = Array.isArray(m.region) && m.region.length === 4 ? m.region.map(Number) : null;
+  const limit = Math.max(1, Math.min(200, Number(m.limit || 50)));
+  const out = [];
+  const seen = new Set();
+  function inRegion(r){ return !region || (r.right > region[0] && r.left < region[2] && r.bottom > region[1] && r.top < region[3]); }
+  function push(el, src, kind){
+    const r = el.getBoundingClientRect();
+    if(r.width <= 0 || r.height <= 0) return;
+    if(!inRegion(r)) return;
+    const key = src + "@" + Math.round(r.left) + "," + Math.round(r.top);
+    if(seen.has(key)) return;
+    seen.add(key);
+    out.push({src, kind, box:{left:r.left, top:r.top, width:r.width, height:r.height},
+              natural:{w: el.naturalWidth || null, h: el.naturalHeight || null},
+              alt: el.getAttribute ? (el.getAttribute("alt") || "") : "",
+              visible: true});
+  }
+  for(const img of scope.querySelectorAll ? scope.querySelectorAll("img") : []){
+    push(img, img.currentSrc || img.src || "", "img");
+  }
+  // CSS 背景图（封面区常用 background-image；data: 与相对路径都要保留原始值）
+  for(const el of scope.querySelectorAll ? scope.querySelectorAll("*") : []){
+    let bg = "";
+    try{ bg = getComputedStyle(el).backgroundImage || ""; }catch(e){ bg = ""; }
+    if(bg && bg !== "none"){
+      const mm = bg.match(/url\(["']?(.*?)["']?\)/);
+      if(mm) push(el, mm[1], "background");
+    }
+  }
+  out.sort((a,b)=> (b.box.width*b.box.height) - (a.box.width*a.box.height));   // 大图在前
+  return {ok:true, images: out.slice(0, limit), count: out.length, truncated: out.length > limit,
+          frame_url: location.href};
+}
+
+function domScrollIntoView(m){
+  const el = scrollTarget(m);
+  if(!el) return {ok:false, reason:"not_found"};
+  const block = String(m.block || "center");
+  const before = window.scrollY;
+  try{ el.scrollIntoView({block, inline:"nearest", behavior:"instant"}); }
+  catch(e){ try{ el.scrollIntoView(); }catch(e2){ return {ok:false, reason:"scroll_failed"}; } }
+  const r = el.getBoundingClientRect();
+  return {ok:true,
+          value:{left:r.left, top:r.top, width:r.width, height:r.height},
+          geom: geom(),
+          in_viewport: r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth,
+          scroll_y: window.scrollY, scroll_delta: window.scrollY - before,
+          tag: el.tagName.toLowerCase()};
+}
+
 function domRead(m){
   const sel = String(m.selector || "").trim();
   if(!sel) return {ok:false, reason:"bad_request", error:"selector 必填"};
@@ -118,8 +195,11 @@ function domRead(m){
     return {ok:true, count: els.length, matched, matched_total: els.length,
             frame_url: rootInfo.url, frame_used: rootInfo.used || "", in_frame: !!rootInfo.used};
   }
-  const el = els[0];
-  if(!el) return {ok:false, reason:"not_found", count:0, frame_url:rootInfo.url,
+  const idxWanted = Number.isInteger(m.index) ? m.index : -1;
+  const el = idxWanted >= 0 ? els[idxWanted] : els[0];
+  if(!el) return {ok:false,
+                 reason: (Number.isInteger(m.index) && m.index >= 0) ? "index_out_of_range" : "not_found",
+                 count: els.length, frame_url:rootInfo.url,
                  frame_used: rootInfo.used || "", in_frame: !!rootInfo.used};
   if(mode === "value") return {ok:true, value:String(el.value ?? ""), frame_url:rootInfo.url};
   if(mode === "attr"){
@@ -127,12 +207,32 @@ function domRead(m){
     if(!name) return {ok:false, reason:"bad_request", error:"mode=attr 需要 attr"};
     return {ok:true, value:el.getAttribute(name), frame_url:rootInfo.url};
   }
+  if(mode === "html"){
+    const raw = String(el.innerHTML ?? "");
+    const limit = Number(m.max_chars || 20000);
+    return {ok:true, value: raw.slice(0, limit), length: Math.min(raw.length, limit),
+            total_length: raw.length, truncated: raw.length > limit, frame_url:rootInfo.url,
+            frame_used: rootInfo.used || "", in_frame: !!rootInfo.used};
+  }
+  if(mode === "attrs"){
+    const names = (Array.isArray(m.attrs) && m.attrs.length)
+      ? m.attrs.map(String) : ["src","href","alt","title","class","id","value"];
+    const out = {};
+    for(const n of names) out[n] = el.getAttribute(n);
+    return {ok:true, value: out, tag: el.tagName.toLowerCase(), frame_url:rootInfo.url,
+            frame_used: rootInfo.used || "", in_frame: !!rootInfo.used};
+  }
   if(mode === "rect"){
     const r = el.getBoundingClientRect();
     // 同时回 geom：坐标换算（viewport→screen）在服务端做，这里只给事实。
     return {ok:true, value:{left:r.left, top:r.top, width:r.width, height:r.height},
             geom: geom(), frame_url:rootInfo.url,
             frame_used: rootInfo.used || "", in_frame: !!rootInfo.used};
+  }
+  if(mode !== "text"){
+    // 未知 mode **一律拒绝**：旧实现静默掉进 text 分支，调用方以为拿到了 html/attrs。
+    return {ok:false, reason:"bad_request", error:"unknown mode: " + mode,
+            supported:["text","value","count","exists","attr","rect","html","attrs"]};
   }
   // text（默认）：返回**原始文本**，不做归一化、不替调用方数字数（口径是调用方的事）
   const raw = String(el.innerText ?? el.textContent ?? "");
@@ -157,14 +257,31 @@ function domSetFile(m){
   const file = new File([bytes], name, {type: String(m.mime || "application/octet-stream")});
   const dt = new DataTransfer();
   dt.items.add(file);
+  // 先把"为什么可能塞不进去"的事实取下来（失败时据此给稳定 reason，而不是只说 files:0）
+  const rect0 = (function(){ try{ return el.getBoundingClientRect(); }catch(e){ return {width:0,height:0,top:0,left:0}; } })();
+  const style = (function(){ try{ return getComputedStyle(el); }catch(e){ return null; } })();
+  const hidden = !(rect0.width > 0 && rect0.height > 0) ||
+                 (el.offsetParent === null && (!style || style.position !== "fixed")) ||
+                 (style && (style.display === "none" || style.visibility === "hidden"));
+  const diag = {disabled: !!el.disabled, readonly: !!el.readOnly, hidden,
+                rect: {left:rect0.left, top:rect0.top, width:rect0.width, height:rect0.height}};
+
+  if(el.disabled) return Object.assign({ok:false, reason:"input_disabled"}, diag, {files:0});
+  if(el.readOnly) return Object.assign({ok:false, reason:"input_readonly"}, diag, {files:0});
+
   el.files = dt.files;
   el.dispatchEvent(new Event("input", {bubbles:true}));
   el.dispatchEvent(new Event("change", {bubbles:true}));
   // files 必须是**塞完后从 input 读回**的值，不是我们传进去的数量
   const got = el.files ? el.files.length : 0;
   const first = got ? el.files[0] : null;
-  return {ok: got === 1, files: got, name: first && first.name, size: first && first.size,
-          upload_path: "synthetic_change"};
+  if(got !== 1){
+    // 赋值被浏览器接受与否只能看回读；hidden 是最常见的拒绝原因（如下拉菜单未展开）
+    return Object.assign({ok:false, reason: hidden ? "input_hidden" : "input_rejected",
+                          files: got, name: null, size: null, upload_path:"synthetic_change"}, diag);
+  }
+  return Object.assign({ok:true, files: got, name: first && first.name, size: first && first.size,
+                        upload_path: "synthetic_change"}, diag);
 }
 // screen→viewport 反算（与 _geom.viewport_to_screen 同一套常量：screenY + (outerH-innerH) + top）
 function screenToViewport(sx, sy){
@@ -222,6 +339,8 @@ function connect(){
     }
     if(m.op==="read"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domRead(m)))); return; }
     if(m.op==="set_file"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domSetFile(m)))); return; }
+    if(m.op==="read_images"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domReadImages(m)))); return; }
+    if(m.op==="scroll_into_view"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domScrollIntoView(m)))); return; }
     if(m.op==="probe_at"){ ws.send(JSON.stringify(Object.assign({id:m.id}, probeAt(m)))); return; }
     if(m.op==="geom"){ ws.send(JSON.stringify(Object.assign({id:m.id}, {ok:true, geom:geom()}))); return; }
   };

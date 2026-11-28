@@ -217,6 +217,7 @@ class HumanDomCapability(CapabilityModule):
 
         @mcp.tool
         async def human_dom_read(selector: str, mode: str = "text", attr: str = "",
+                                 index: int = -1, attrs: str = "",
                                  profile: str = "", frame: str = "", frame_index: int = -1,
                                  max_chars: int = 20000, filter_visible: bool = False,
                                  filter_attr: str = "", filter_nonempty: bool = False) -> dict:
@@ -232,12 +233,19 @@ class HumanDomCapability(CapabilityModule):
               指定第 N 个 iframe；**跨域 iframe 不支持**（返回 `cross_origin_frame`），返回带 `frame_url`；
             - 省略 `profile` 解析到当前活跃 operator profile。
 
-            失败原因（稳定枚举）：`not_found` / `bad_request` / `frame_not_found` / `cross_origin_frame` /
-            `no_tab_for_profile`（扩展未连桥）。
+            - `mode="html"`：返回**第一个匹配元素的 innerHTML**（不是 innerText），同样带 `truncated`；
+            - `mode="attrs"`：一次返回多个属性（`attrs="src,href,alt,class"`，缺省取 src/href/alt/title/class/id/value）；
+            - `index`：取第 N 个匹配（缺省/负数=第 0 个）；越界报 `index_out_of_range`（带 `count`）。
+              用于"选择器先命中装饰元素、真目标在后面"的场景（如知乎封面区的 CSS-in-JS 哈希类名）。
+
+            失败原因（稳定枚举）：`not_found` / `index_out_of_range` / `bad_request`（**未知 mode 一律拒绝**，
+            不再静默降级成 text）/ `frame_not_found` / `cross_origin_frame` / `no_tab_for_profile`。
             """
             pid = resolve_profile_id(bridge, profile)
             fr = frame if (frame or "").strip() else (int(frame_index) if int(frame_index) >= 0 else "")
             payload = {"selector": selector, "mode": mode, "attr": attr, "max_chars": int(max_chars),
+                       "index": int(index),
+                       "attrs": [a.strip() for a in (attrs or "").split(",") if a.strip()],
                        "frame": fr,
                        "filter": {"visible": bool(filter_visible), "attr": filter_attr or "",
                                   "nonEmpty": bool(filter_nonempty)}}
@@ -259,6 +267,92 @@ class HumanDomCapability(CapabilityModule):
                 except Exception:
                     r["value"]["space"] = "viewport"   # 换算失败明确标注，不假装
                 r.pop("geom", None)
+            r["resolved_profile"] = pid
+            return r
+
+        @mcp.tool
+        async def human_dom_scroll_into_view(selector: str = "", query: str = "",
+                                             block: str = "center", profile: str = "") -> dict:
+            """把元素滚到视口内（长页面配置区的刚需：封面/标签/定时都在下方）。
+
+            **为什么需要**：`human_dom_tap` 的坐标来自 `getBoundingClientRect`；元素在视口外时
+            `top` 可能是 2657，OS 点击会打偏。而 `press_key pagedown` 在编辑器聚焦时滚的是编辑器、
+            不是页面 —— 这时只能先滚动再取坐标。
+
+            用法：`selector`（CSS）或 `query`（可见文本；取**面积最小**的命中，通常是最内层元素）二选一。
+            `block`: `center`(默认)/`start`/`end`/`nearest`。
+            返回滚完**重新读取**的矩形与屏幕坐标（`value.viewport` / `value.screen`），
+            以及 `in_viewport` 与 `scroll_delta` —— 不要用滚动前的 rect 去点。
+
+            注意：这会改变页面滚动位置（导航动作，不改数据）。
+            """
+            pid = resolve_profile_id(bridge, profile)
+            if not (selector or "").strip() and not (query or "").strip():
+                return {"ok": False, "reason": "bad_request", "error": "需要 selector 或 query",
+                        "resolved_profile": pid}
+            payload = {"selector": (selector or "").strip(), "query": (query or "").strip(),
+                       "block": block if block in ("center", "start", "end", "nearest") else "center"}
+            try:
+                r = await bridge.request("scroll_into_view", payload, profile_id=pid, timeout=5.0)
+            except Exception as e:
+                return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
+                        "error": f"{type(e).__name__}: {e}"}
+            r.pop("id", None)
+            if r.get("ok") and isinstance(r.get("value"), dict):
+                from ._geom import viewport_to_screen
+                g = r.get("geom") or {}
+                try:
+                    r["value"] = {"viewport": r["value"], "screen": viewport_to_screen(r["value"], g),
+                                  "space": "screen"}
+                except Exception:
+                    r["value"] = {"viewport": r["value"], "space": "viewport"}
+                r.pop("geom", None)
+            r["resolved_profile"] = pid
+            return r
+
+        @mcp.tool
+        async def human_dom_read_images(selector: str = "", region: str = "",
+                                        limit: int = 50, profile: str = "") -> dict:
+            """读区域内**真图片**（img + CSS 背景图），带屏幕坐标与自然尺寸。
+
+            **为什么需要它**：像"公众号封面设成功了没"这类判断，**文本判据会骗人** ——
+            「拖拽或选择封面」这段文案一直存在于 DOM（哪怕封面已设成图），而骨架占位也可能是个 img。
+            正确判据是"该区域里是否出现了真图、尺寸对不对"。
+
+            - `selector`：限定区域（如封面容器）；留空 = 整页；
+            - `region`：屏幕像素 `"left,top,right,bottom"`，与 `tap` 同坐标空间（可选）；
+            - `limit`：最多返回多少张（默认 50，按**面积从大到小**排序，大图（封面）在前）；
+            - 返回每张图的 `src` / `kind`(img|background) / `box`(屏幕坐标) / `natural`(原始像素) / `alt`。
+
+            判断"封面是否是刚设的图"：看 `box` 与 `natural` 的宽高比（公众号 2.35:1 / 1:1）
+            以及 `src` 的域名（如知乎的 `*.zhimg.com`）。
+            """
+            pid = resolve_profile_id(bridge, profile)
+            payload = {"selector": (selector or "").strip(), "limit": int(limit)}
+            if region:
+                try:
+                    box = [int(x) for x in region.split(",")]
+                    if len(box) != 4:
+                        raise ValueError
+                    payload["region"] = box
+                except ValueError:
+                    return {"ok": False, "reason": "bad_request",
+                            "error": "region 需要 \"left,top,right,bottom\"", "resolved_profile": pid}
+            try:
+                r = await bridge.request("read_images", payload, profile_id=pid, timeout=8.0)
+            except Exception as e:
+                return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
+                        "error": f"{type(e).__name__}: {e}"}
+            r.pop("id", None)
+            # 视口 → 屏幕坐标（与 tap/截图同空间），每张图都换算，失败则明确标注 space=viewport
+            if r.get("ok"):
+                from ._geom import viewport_to_screen
+                for img in r.get("images") or []:
+                    box = img.get("box") or {}
+                    try:
+                        img["screen"] = viewport_to_screen(box, {})
+                    except Exception:
+                        img["screen"] = None
             r["resolved_profile"] = pid
             return r
 
@@ -339,4 +433,6 @@ class HumanDomCapability(CapabilityModule):
             reason = "focused" if f is True else ("not_focused" if f is False else "no_signal")
             return {"ok": True, "focused": f, "profile": pid, "reason": reason}
 
-        return ["human_dom_locate", "human_dom_tap", "human_dom_fill", "human_dom_status", "human_dom_focused"]
+        return ["human_dom_locate", "human_dom_tap", "human_dom_fill", "human_dom_status",
+                "human_dom_focused", "human_dom_read", "human_dom_set_file",
+                "human_dom_scroll_into_view", "human_dom_read_images"]
