@@ -179,6 +179,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **粘法自检按 `holder` 分组跑 + 阈值标注暂定**：全局比值可能健康（如 0.6）而某个 agent 只有 0.1（总体正常、个别人被粘成时间桶），故新增 `health_by_holder()` 逐组自检，任一组失效都会提示；并把 `0.3` / `30 分钟` 明确标为**暂定值、待真实分布校准**，避免被当定论引用。
 
+- **`_expectations.py` 的 win-device 期望工具数 91 → 93**：`build 6077889` 实测 core 51（原 49）+ agent_browser 29 + human_browser 1 + vision 3 + human_dom 5 + devtools 4 = **93**。这正是"期望值集中在一处"的用法：能力变了只改这一个数字，验证脚本随即对齐。
+
 ### 修复
 
 - **`run_actions` 白名单去掉 `file_get`**：它会把最多 4 MiB 的 base64 塞进**一个**批量响应，既撑爆上下文，也让其它步的结果被淹没。取字节应当是一次单独、有意识的调用；其余工具不受影响。
