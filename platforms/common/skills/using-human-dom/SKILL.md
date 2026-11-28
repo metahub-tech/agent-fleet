@@ -231,6 +231,23 @@ human_dom_fill(...)             → {"ok":false,"reason":"target_not_editable"} 
 - `human_dom_status` 每 profile 回报 `ext_version` / `ext_ok`；
 - 新 op 超时且版本不足 ⇒ `{reason:"ext_outdated", required_ext_version, ext_version, hint}`。
 
+## `locate` 找不到 ≠ 页面上没有（真机 2026-11-28）
+
+两个工具的**搜索池不同**，遇到"明明看得见却 locate 0 条"时按这张表换工具：
+
+| 工具 | 搜索池 | 命中返回 |
+|---|---|---|
+| `human_dom_locate(query)` | **只看交互元素**：`a/button/input/textarea/[role]/[onclick]/[contenteditable]/[aria-label]/img[alt]` | 候选 `center` |
+| `human_dom_tap(query)` / `fill` | 同上（复用 locate） | — |
+| **`human_dom_scroll_into_view(query=…)`** | **所有元素**（按可见文本匹配，取**面积最小**的命中） | `value.screen.box/center` —— 相当于"文本节点查找器" |
+| `human_dom_read(selector, mode="text"/"count")` | 任意 CSS 选择器 | 文本/计数 |
+
+真机案例：公众号「未添加」（合集入口）是个 `<span>`，`locate` 返回 0；
+用 `scroll_into_view(query="未添加")` 拿到 `box=[868,792,42,22]`，点 center 即弹出合集对话框。
+
+⇒ **找不到交互元素时先用 `scroll_into_view(query=…)` 定位文本节点**，拿到坐标再 tap；
+若它也没命中，再退到 `vision_locate`。
+
 ## 服务重启后的第一件事：刷新目标页（真机）
 
 `connected=true` 只代表**扩展↔桥**通了；已打开的标签页里 content script **不会自动重连**，
