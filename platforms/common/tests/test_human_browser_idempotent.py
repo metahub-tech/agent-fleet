@@ -307,3 +307,61 @@ def test_default_daily_chrome_reused_false(monkeypatch):
     r = open_fn("https://a.com")  # 无 profile → 默认日常 Chrome
     assert r["reused"] is False and r["profile"] == "(default-daily)"
     assert len(rec.calls) == 1
+
+
+# --- 导航后必须实测标签页（防止 ok:true 但页面没跳的假绿）----------------
+
+class _FakeBridge:
+    def __init__(self, urls_by_profile):
+        self._clients = [{"profile_id": k, "url": u} for k, u in urls_by_profile]
+
+    def add(self, pid, url):
+        self._clients.append({"profile_id": pid, "url": url})
+
+
+def test_url_matches_ignores_query_and_trailing_slash():
+    assert _hb.url_matches("https://zhuanlan.zhihu.com/p/1/edit?x=1", "https://zhuanlan.zhihu.com/p/1/edit")
+    assert _hb.url_matches("https://zhuanlan.zhihu.com/p/1/edit/", "https://zhuanlan.zhihu.com/p/1/edit")
+    assert not _hb.url_matches("https://mp.weixin.qq.com/cgi-bin/home", "https://zhuanlan.zhihu.com/p/1/edit")
+    assert not _hb.url_matches("", "https://a.com/x")
+
+
+def test_wait_for_tab_returns_observed_url(monkeypatch):
+    b = _FakeBridge([("p", "https://other.com/x")])
+    # 模拟 0.2s 后标签页才出现
+    import threading
+    threading.Timer(0.2, lambda: b.add("p", "https://zhuanlan.zhihu.com/p/1/edit?draft=2")).start()
+    got = _hb.wait_for_tab(b, "p", "https://zhuanlan.zhihu.com/p/1/edit", timeout_s=2.0, poll_s=0.05)
+    assert got.startswith("https://zhuanlan.zhihu.com/p/1/edit")
+
+
+def test_wait_for_tab_times_out_and_returns_empty():
+    b = _FakeBridge([("p", "https://other.com/x")])
+    assert _hb.wait_for_tab(b, "p", "https://zhuanlan.zhihu.com/p/1", timeout_s=0.3, poll_s=0.05) == ""
+
+
+def test_wait_for_tab_without_bridge_returns_empty():
+    assert _hb.wait_for_tab(None, "p", "https://a.com/x", timeout_s=0.1) == ""
+
+
+# --- 有桥时的转发：能验证才动作 ----------------------------------------
+
+def test_warm_no_port_forwards_and_verifies_when_bridge_present(monkeypatch):
+    """无 CDP + 有桥：用单例转发把 url 交给已运行实例，并用桥**实测**到该标签页再报 navigated。"""
+    _hb._LAUNCHED.clear()
+    monkeypatch.setattr(_hb, "_chrome_binary", lambda: "/fake/chrome")
+    monkeypatch.setattr(_hb, "_probe_debug_port", lambda udd, **kw: None)
+    monkeypatch.setattr(_hb, "_detect_reuse",
+                        lambda key, udd, **kw: {"via": "profile-lock", "port": None})
+    rec = _PopenRecorder()
+    monkeypatch.setattr(_hb.subprocess, "Popen", rec)
+    prof = "~/.fleet/op-nav"
+    key = _hb._resolve_profile(prof)[2]          # 桥里的 profile_id 就是这个 key（可能带 hash）
+    bridge = _FakeBridge([(key, "https://a.com/old")])
+    import threading
+    threading.Timer(0.2, lambda: bridge.add(key, "https://a.com/new-page?x=1")).start()
+    cap = _hb.HumanBrowserCapability(bridge_port=8779, bridge=bridge)
+    r = _open_fn(cap)("https://a.com/new-page", profile=prof)
+    assert len(rec.calls) == 1                      # 恰好一次转发
+    assert r["navigated"] is True
+    assert r["opened"].startswith("https://a.com/new-page")

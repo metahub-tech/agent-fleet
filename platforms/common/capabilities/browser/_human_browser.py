@@ -315,6 +315,57 @@ def _same_origin(a: str, b: str) -> bool:
         return False
 
 
+def _url_key(url: str) -> tuple:
+    """把 url 归一成 (host, path-prefix) 用于"目标页是否真的打开了"的比对。
+
+    只比 host + path 前缀（忽略 query/hash 与末尾斜杠）：编辑页/草稿页的 query 会变，
+    但 host+path 足以判断"是不是同一篇"。
+    """
+    from urllib.parse import urlsplit
+    try:
+        sp = urlsplit((url or "").strip())
+    except Exception:
+        return ("", "")
+    return (sp.netloc.lower(), (sp.path or "/").rstrip("/").lower())
+
+
+def url_matches(page_url: str, target_url: str) -> bool:
+    """页面 url 是否揭示了目标（host 相同且路径以目标路径为前缀）。"""
+    page_host, page_path = _url_key(page_url)
+    tgt_host, tgt_path = _url_key(target_url)
+    if not tgt_host:
+        return False
+    if page_host != tgt_host:
+        return False
+    if not tgt_path or tgt_path == "/":
+        return True
+    return page_path.startswith(tgt_path)
+
+
+def wait_for_tab(bridge, profile_key: str, url: str, timeout_s: float = 8.0,
+                 poll_s: float = 0.25) -> str:
+    """轮询桥上的 clients，等出现匹配 url 的标签页；返回**实测到的 url**（超时返回空串）。
+
+    为什么要轮询而不是 spawn 后立刻报成功：2026-11-28 真机 —— `human_browser_open(url)` 返回
+    `ok:true, opened:<url>`，但 7 秒后 tabs 里**根本没有那个 url**（复用分支只做了"确保窗口存在"）。
+    这是"假绿"，比报错更危险（调用方以为已到位，继续在旧页面上操作）。
+    """
+    import time as _time
+    if bridge is None:
+        return ""
+    deadline = _time.monotonic() + max(0.0, timeout_s)
+    while True:
+        try:
+            for c in list(getattr(bridge, "_clients", [])):
+                if c.get("profile_id") == profile_key and url_matches(c.get("url", ""), url):
+                    return str(c.get("url") or "")
+        except Exception:
+            pass
+        if _time.monotonic() >= deadline:
+            return ""
+        _time.sleep(poll_s)
+
+
 def _warm_navigate(port: "int | None", url: str, _open=urllib.request.urlopen) -> str:
     """复用路径下的窗口内导航决策(绝不新开标签、绝不 spawn)。返回状态 token:
       no-url          — 未传 url, 保持当前页不动。
@@ -355,6 +406,8 @@ _WARM_NAV_NOTE = {
     "same-origin-noop": " 目标 url 与当前页同源(视为已在目标站), 未重载以保护登录态/编辑器。",
     "navigated": " 已在现有窗口内导航到目标 url(未新开标签)。",
     "nav-failed": " 窗口内导航未成功, 请在窗口内手动导航。",
+    "forwarded": " 已请求 Chrome 单例转发到目标 url, 并**实测**到该 url 的标签页。",
+    "forwarded-unverified": " 已请求单例转发, 但 8 秒内未在桥上看到该 url 的标签页(可能仍在加载或被拦)。",
 }
 
 
@@ -373,12 +426,14 @@ class HumanBrowserCapability(CapabilityModule):
         "裸 human_browser_open(url)=默认日常 Chrome,仅一次性/非长期用,真账号别用。仅自有设备/授权账号。"
     )
 
-    def __init__(self, bridge_port: "int | None" = None, maximize_fn=None):
+    def __init__(self, bridge_port: "int | None" = None, maximize_fn=None, bridge=None):
         # bridge_port: 本 server 的 human_dom 桥端口(由 server 注入)。起【专用 profile】时
         # 用它 auto-bake 该 profile 的 human_dom 扩展副本(把此端口烤进副本)。None=不 auto-bake。
         # maximize_fn(udd): 平台注入的窗口强制最大化(win: Win32 ShowWindow); None=不最大化(mac/linux)。
         self._bridge_port = bridge_port
         self._maximize_fn = maximize_fn
+        #: human_dom 桥（用于"导航后实测标签页"）；未注入时导航结果只能标 unverified
+        self._bridge = bridge
         self.description = (
             "自建:启动宿主真实日常 Chrome(无 debug 端口、无自动化标志 → 零自动化痕迹),"
             "通过截图 + OS 级坐标点击/输入(core 工具)作为人本人操作真实账号/身份。"
@@ -472,11 +527,40 @@ class HumanBrowserCapability(CapabilityModule):
                 # ── 热路径(复用): 锁外做窗口内导航/最大化(非破坏)──
                 if warm is not None:
                     nav = _warm_navigate(warm["port"], url)
+                    # 只有在**能验证**（注入了 human_dom 桥）时才做单例转发：
+                    # 无桥的情况下转发是"盲动作"，无法证明页面真的跳了，宁可保持旧行为（不动作 + 明确说明）。
+                    if url and nav in ("no-port", "nav-failed") and self._bridge is not None:
+                        # 无 CDP 通道时，用 Chrome 单例转发把 url 交给已在运行的实例打开
+                        # （同一 --user-data-dir 会路由到同一实例，不新起浏览器进程）。
+                        try:
+                            forward_args = _human_launch_args(binary, udd, pdir, url,
+                                                              remote_debug=False, human_dom=True)
+                            subprocess.Popen(forward_args,
+                                             start_new_session=True,
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            nav = "forwarded"
+                        except Exception as exc:  # noqa: BLE001 - 失败要让调用方看见
+                            nav = "nav-failed"
+                            print(f"[human_browser] forward failed: {exc}", file=sys.stderr)
+                    observed = ""
+                    if url and nav in ("forwarded", "navigated"):
+                        observed = wait_for_tab(self._bridge, key, url, timeout_s=8.0)
+                        if nav == "forwarded" and not observed:
+                            nav = "forwarded-unverified"
+                        elif nav == "forwarded" and observed:
+                            nav = "forwarded"
                     # 复用默认【不抢前台】(P0 治 #188): 仅 activate=True 才拉前台+最大化; 默认零重激活。
                     acted = _maybe_foreground(self._maximize_fn, udd, activate) if activate else False
-                    print(f"[human_browser] reuse profile={key} via={warm['via']} nav={nav} activate={activate}", file=sys.stderr)
+                    print(f"[human_browser] reuse profile={key} via={warm['via']} nav={nav} "
+                          f"observed={observed!r} activate={activate}", file=sys.stderr)
                     return {
-                        "ok": True, "opened": url or "(chrome)", "profile": key,
+                        "ok": True,
+                        # opened 只回**实测**到的 url（没实测就留空并给 navigated:null），
+                        # 不再把入参回显成"已打开"——那是假绿。
+                        "opened": observed or ("" if url else "(chrome)"),
+                        "navigated": (True if observed else (False if url and nav == "forwarded-unverified" else None)),
+                        "requested_url": url or "",
+                        "profile": key,
                         "reused": True, "reuse_via": warm["via"],
                         "debug_port": bool(warm.get("port")), "webdriver_expected": bool(warm.get("port")),
                         "note": "该 profile 的 Chrome 已在运行, 复用现有窗口(未重启浏览器、未重装扩展、未新开标签)。"
@@ -484,7 +568,15 @@ class HumanBrowserCapability(CapabilityModule):
                         "maximized": acted, "activated": acted and activate,
                     }
                 # ── 冷路径(首开): 锁外做 CDP 装扩展/导航/最大化 ──
-                resp = {"ok": True, "opened": url or "(chrome)", "profile": key, "reused": False,
+                # 冷启动同样**不把入参当结果**：有桥就实测一下目标页是否真的成了当前标签。
+                cold_observed = ""
+                if url and self._bridge is not None:
+                    cold_observed = wait_for_tab(self._bridge, key, url, timeout_s=8.0)
+                resp = {"ok": True,
+                        "opened": cold_observed or ("" if url else "(chrome)"),
+                        "navigated": (True if cold_observed else (False if url and self._bridge is not None else None)),
+                        "requested_url": url or "",
+                        "profile": key, "reused": False,
                         "debug_port": bool(debug_port), "webdriver_expected": bool(debug_port),
                         "note": f"专用持久 profile 已启动(user-data-dir={udd});登录态跨 run 持久。"
                                 "真账号请固定同一 profile + 全程 human_browser(+human_dom)。"}

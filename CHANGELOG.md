@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **掘金发布语义用只读证据解开；补两条判据教训**：`read(body, mode="html")` 显示「发布」按钮只是把 `display:none` 的面板打开，真正的发布键是面板底部的**「确定并发布」** ⇒ agent 可做完配置并停在它之前（红线转移到「确定并发布」）。另记：**图床域名白名单不能只看主域**（`juejin.cn` 会命中 `lf-web-assets.juejin.cn` 的 178×16 CSS 图标；真实封面在 `*-juejin.byteimg.com`），对策是"具体子域 + 尺寸下限"；`fill` 的 **`css` 可单独使用（`query=""`）**，目标无可定位文案时更可靠。
 
+- **修 `human_browser_open` 的假绿：`ok:true` 但页面没跳**：复用分支在**无 debug 端口**时只做"确保窗口存在"、`_warm_navigate` 返回 `no-port` 就结束了，但返回体仍回显 `opened:<入参 url>`。真机：掘金+头条两个 tab 开着，调 `open(知乎编辑页)` 返回 `ok:true, opened:知乎url, reused:true`，7 秒后 tabs 里根本没有知乎。现在：① 有 human_dom 桥时用 **Chrome 单例转发**（同一 `--user-data-dir` 路由到已运行实例）真正发起导航；② 导航后**轮询桥上的 clients**（`wait_for_tab`，host+path 前缀匹配）拿到**实测 url** 才报 `navigated:true`；③ `opened` 只回实测值、新增 `requested_url` 与 `navigated`（True/False/None），不再把入参当结果；冷启动同样实测。无桥时不盲转发（保持旧行为并说明）。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
