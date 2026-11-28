@@ -398,6 +398,17 @@ human_dom_read(selector="body") → {"reason":"no_tab_for_profile"}   ← 但没
 ⇒ 通用步骤：**设封面 → 显式保存草稿 → 刷新（或等保存完成）→ 再判**。
 判据顺序固定为：`scroll_into_view(封面容器)` → `read_images` → 看 `kind/src/box`（或 `natural`）。
 
+### ⚠️ `fill` 的三种失败语义（**别把假红当真失败**）
+
+| reason | 含义 | 下一步 |
+|---|---|---|
+| `target_not_found` / `target_not_editable` | 定位阶段失败，**没写** | 换"点+粘贴" |
+| `write_failed` | 探测显示元素里没出现文字，**很可能没写进去** | 可重试 |
+| **`verify_inconclusive`** | 元素里**有文字**但匹配不到片段（富文本拆块/插标记）——**写入可能已成功** | **先用 `read` 独立确认，再决定是否重试**；盲目重试会覆盖内容 |
+
+回读匹配已做归一化（去空白/零宽）与"首尾双端"比对，大幅减少 Draft.js/ProseMirror 拆块导致的假红；
+但**"回读通过"仍不等于"内容正确"**（`ok` 不是完成）。
+
 ## 5.3 各平台正文输入的差异（2026-11-28 实测）
 
 | 平台 | 正文编辑器 | `human_dom_fill` 可用？ | 正确做法 |

@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **文档补「`locate` 找不到 ≠ 页面没有」与公众号配置项速查**：`locate`/`tap`/`fill` 只搜**交互元素**（`a/button/input/[role]/[onclick]/…`），而 `scroll_into_view(query=…)` 搜**所有元素**（按可见文本、取面积最小）⇒ 相当于"文本节点查找器"。真机案例：公众号「未添加」是 `<span>`，`locate` 0 条但 `scroll_into_view(query)` 能给出 `box=[868,792,42,22]` 并点开弹层。另记录公众号合集（每篇最多 1 个）/留言（三选项）/原创声明（**法律协定，必须人确认**）的实测形态。
 
+- **`fill` 回读加固：归一化 + 双端匹配，并把"假红"独立成 `verify_inconclusive`（不重试）**：真机发现 Draft.js/ProseMirror 把文字拆成多个 block ⇒ `innerText` 带换行/零宽字符 ⇒ 子串匹配失败 ⇒ `fill` **报失败但其实写成功了**，调用方若重试会**覆盖内容**。现在：① 匹配三级（`exact` → 去空白/零宽的 `normalized` → 首尾各 8 字符的 `dual_edge`）；② 失败分三种语义——`target_not_found`/`target_not_editable`（没写）、`write_failed`（很可能没写，可重试）、**`verify_inconclusive`（元素里有文字但匹配不到，写入可能已成功，不重试，hint 要求先 `read` 确认）**。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

@@ -6,9 +6,53 @@ from ._locate import resolve_locate
 from ._ident import resolve_profile_id
 
 
+#: 归一化时丢掉的字符：所有空白 + 零宽/不可见（富文本编辑器会插这些，人眼看不见但会让子串匹配失败）
+_IGNORABLE = ("\u200b", "\u200c", "\u200d", "\ufeff", "\u00a0", "\u3000")
+
+
+def _normalize_text(s: str) -> str:
+    """去掉空白与零宽字符并转小写，用于"人眼一样"的比对。
+
+    Draft.js / ProseMirror 会把一段文字拆成多个 block（段落/软换行），
+    DOM 里 `innerText` 因此带换行与零宽字符 ⇒ 直接子串匹配会**假失败**。
+    """
+    if not s:
+        return ""
+    out = []
+    for ch in s:
+        if ch in _IGNORABLE or ch.isspace():
+            continue
+        out.append(ch.lower())
+    return "".join(out)
+
+
 def _fill_snippet(text, n: int = 16) -> str:
     """取填入文本的前 n 个非空白字符作回读匹配片段(够独特, 又不至于把整段拿来匹配)。纯函数、可测。"""
     return (text or "").strip()[:n]
+
+
+def _match_written(own_text: str, snippet: str, edge: int = 8) -> str:
+    """判断"填入的片段是否写进了这个元素"，返回匹配方式（""=未匹配）。
+
+    三级，从严格到宽容：
+      1. `exact`      原文子串（小写后）
+      2. `normalized` 去空白/零宽后子串 —— 解决 RichText 把文字拆块导致的假失败
+      3. `dual_edge`  归一化后同时含**前 edge 字符**与**后 edge 字符**（顺序无关）
+                      —— 解决"片段跨了多个 block"且中间被插入内容的情况
+    """
+    if not snippet:
+        return ""
+    low_snip, low_own = snippet.lower(), (own_text or "").lower()
+    if low_snip in low_own:
+        return "exact"
+    norm_snip, norm_own = _normalize_text(snippet), _normalize_text(own_text)
+    if norm_snip and norm_snip in norm_own:
+        return "normalized"
+    if len(norm_snip) >= edge * 2:
+        head, tail = norm_snip[:edge], norm_snip[-edge:]
+        if head in norm_own and tail in norm_own:
+            return "dual_edge"
+    return ""
 
 
 async def _verify_fill(bridge, text, center, profile_id):
@@ -30,9 +74,11 @@ async def _verify_fill(bridge, text, center, profile_id):
         return False, {}
     if not probe.get("ok"):
         return False, probe
-    low = snip.lower()
-    own = f"{probe.get('value') or ''}\n{probe.get('text') or ''}".lower()
-    return (low in own), probe
+    own = f"{probe.get('value') or ''}\n{probe.get('text') or ''}"
+    mode = _match_written(own, snip)
+    if mode:
+        probe = dict(probe, _match=mode)
+    return bool(mode), probe
 
 
 async def _do_fill(bridge, tap, fill, query, text, css, pid) -> dict:
@@ -60,11 +106,24 @@ async def _do_fill(bridge, tap, fill, query, text, css, pid) -> dict:
     x, y = r["candidates"][0]["center"]
     ix, iy = int(round(x)), int(round(y))
     last_probe = {}
-    for attempt in range(2):                 # 首次 + 至多重试一次
+    for attempt in range(2):                 # 首次 + 至多重试一次（仅在"确实没写进去"时重试）
         tap(ix, iy)                          # 重试复用首次 center(不 re-locate, 避 R3 重排漂移)
         fill(text)
         ok, probe = await _verify_fill(bridge, text, (x, y), profile_id=pid)
         last_probe = probe or {}
+        if not ok and probe and probe.get("ok"):
+            # 探测成功、但元素里**有文字却匹配不到片段**：可能是富文本把文字拆块/插了标记
+            # ⇒ 判"回读不可判定"，**不再重试**（重试会覆盖用户/编辑器已有内容）。
+            own_len = len((probe.get("value") or "")) + len((probe.get("text") or ""))
+            if own_len > 0:
+                return {"ok": False, "reason": "verify_inconclusive",
+                        "verified": None, "filled_at": [ix, iy],
+                        "own_text_length": own_len, "filled_length": len(text or ""),
+                        "target": {k: probe.get(k) for k in ("tag", "selector", "vp", "chrome_px")},
+                        "resolved_profile": pid,
+                        "hint": "写入可能已成功但回读匹配不到（富文本拆块/插入标记）。"
+                                "**先用 human_dom_read 独立确认再决定是否重试**——重试会覆盖内容"
+                        }
         if ok:
             return {"ok": True, "filled_at": [ix, iy], "verified": True,
                     # 把"实际点到的元素"带回：selector/tag 证明写进了哪个元素，
@@ -72,7 +131,7 @@ async def _do_fill(bridge, tap, fill, query, text, css, pid) -> dict:
                     "target": {k: last_probe.get(k) for k in
                                ("tag", "selector", "vp", "chrome_px", "editable", "geom")},
                     "resolved_profile": pid, "retried": attempt > 0}
-    return {"ok": False, "reason": "fill_verify_failed", "suggest": "vision_locate",
+    return {"ok": False, "reason": "write_failed", "suggest": "vision_locate",
             "filled_at": [ix, iy],
             "target": {k: last_probe.get(k) for k in ("tag", "selector", "vp", "chrome_px")},
             "resolved_profile": pid}
@@ -480,6 +539,12 @@ class HumanDomCapability(CapabilityModule):
         @mcp.tool
         async def human_dom_fill(query: str, text: str, css: str = "", profile: str = "") -> dict:
             """定位 + 点击聚焦 + OS 级填充(全选 + 剪贴板粘贴, 覆盖式, 支持中文) + 回读校验(失败重试一次)。
+
+            **失败语义（三种，动作不同）**：
+            - `target_not_found` / `target_not_editable`：定位阶段就失败，**没写**（换点+粘贴方案）；
+            - `write_failed`：探测显示元素里没出现文字，**很可能没写进去**（可重试）；
+            - `verify_inconclusive`：元素里有文字但匹配不到片段（富文本拆块/插标记）——
+              **写入可能已成功**，请先用 `human_dom_read` 独立确认再决定是否重试，**重试会覆盖内容**。
 
             **能力边界**：`fill` 依赖"能按文案/角色定位到可编辑元素"。
             CodeMirror / 无 placeholder 的富文本容器定位不到（`target_not_found`），

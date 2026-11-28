@@ -143,7 +143,7 @@ def test_do_fill_retries_once_then_succeeds(monkeypatch):
     assert taps == [(30, 40), (30, 40)]             # re-tap 复用首次 center, 两次相同
 
 
-def test_do_fill_both_fail_returns_verify_failed(monkeypatch):
+def test_do_fill_both_fail_returns_write_failed(monkeypatch):
     async def fake_resolve(bridge, q, css=None, profile_id="default", timeout=3.0):
         return {"ok": True, "candidates": [{"center": [30, 40], "editable": True}]}
     monkeypatch.setattr(_human_dom, "resolve_locate", fake_resolve)
@@ -152,7 +152,7 @@ def test_do_fill_both_fail_returns_verify_failed(monkeypatch):
     taps = []
     r = asyncio.run(_human_dom._do_fill(object(), lambda x, y: taps.append((x, y)),
                                         lambda s: None, "q", "txt", None, "op-aaa"))
-    assert r["ok"] is False and r["reason"] == "fill_verify_failed"
+    assert r["ok"] is False and r["reason"] == "write_failed"   # 探测为空 ⇒ 很可能没写进去，可重试
     assert r["resolved_profile"] == "op-aaa"
     assert len(taps) == 2                            # 首次 + 重试一次, 不死循环
 
