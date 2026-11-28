@@ -129,7 +129,10 @@ function domRead(m){
   }
   if(mode === "rect"){
     const r = el.getBoundingClientRect();
-    return {ok:true, value:{left:r.left, top:r.top, width:r.width, height:r.height}, frame_url:rootInfo.url};
+    // 同时回 geom：坐标换算（viewport→screen）在服务端做，这里只给事实。
+    return {ok:true, value:{left:r.left, top:r.top, width:r.width, height:r.height},
+            geom: geom(), frame_url:rootInfo.url,
+            frame_used: rootInfo.used || "", in_frame: !!rootInfo.used};
   }
   // text（默认）：返回**原始文本**，不做归一化、不替调用方数字数（口径是调用方的事）
   const raw = String(el.innerText ?? el.textContent ?? "");

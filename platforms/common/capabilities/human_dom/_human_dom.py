@@ -247,6 +247,18 @@ class HumanDomCapability(CapabilityModule):
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}"}
             r.pop("id", None)          # 桥内部请求号，不属于工具契约
+            # mode=rect：顺手把视口坐标换成屏幕坐标（与 tap/截图同空间）。
+            # 为什么在这里做：调用方拿 rect 就是为了点；让调用方自己换算，
+            # 就是把 `screenY + (outerH-innerH)` 这个易错公式复制到每个脚本里。
+            if r.get("ok") and mode == "rect" and isinstance(r.get("value"), dict):
+                from ._geom import viewport_to_screen
+                g = r.get("geom") or {}
+                try:
+                    conv = viewport_to_screen(r["value"], g)
+                    r["value"] = {"viewport": r["value"], "screen": conv, "space": "screen"}
+                except Exception:
+                    r["value"]["space"] = "viewport"   # 换算失败明确标注，不假装
+                r.pop("geom", None)
             r["resolved_profile"] = pid
             return r
 
