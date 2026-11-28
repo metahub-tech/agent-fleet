@@ -68,7 +68,7 @@ def test_read_audit_handles_error_payload():
 
 def test_expected_tools_lookup_by_host():
     import _expectations as ex
-    assert ex.expected_tools_for("http://test-win11:8766/mcp") == 91
+    assert ex.expected_tools_for("http://test-win11:8766/mcp") == ex.EXPECTED_TOOLS["test-win11"]
     assert ex.expected_tools_for("http://unknown-host:1234/mcp") is None
 
 
