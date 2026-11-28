@@ -871,15 +871,38 @@ def native_file_dialog_set_path(
         return {"ok": False, "reason": "bad_request", "error": "path 不能为空"}
     titles = [x.strip() for x in (dialog_titles or "").split(",") if x.strip()] or ["打开", "Open"]
 
+    def _matches(title: str) -> bool:
+        low = (title or "").lower()
+        return any(s.lower() in low for s in titles)
+
     def _find_dialog():
+        """先看**前台窗口**，再退回顶层窗口枚举。
+
+        真机（2026-11-28）：文件对话框是 Chrome 的**模态子窗口**，`EnumWindows`（只列顶层）
+        看不到它，而 `GetForegroundWindow()` 能拿到 ⇒ 只枚举顶层会误报 `dialog_not_found`。
+        """
+        try:
+            fg = current_app()
+            if _matches(str(fg.get("title") or "")):
+                return {"title": fg.get("title"), "owner": fg.get("app"), "via": "foreground"}
+        except Exception:
+            pass
         try:
             wins = list_windows()
         except Exception:
-            return None
+            wins = []
         for w in wins or []:
-            title = str(w.get("title") or "")
-            if any(s.lower() in title.lower() for s in titles):
-                return w
+            if _matches(str(w.get("title") or "")):
+                return {"title": w.get("title"), "via": "top-level"}
+        # 最高层仍没有：用 UIA 在桌面后代里找 Window/Dialog 控件（覆盖子窗口/模态框）
+        try:
+            from pywinauto import Desktop
+            for win in Desktop(backend="uia").windows():
+                title = win.window_text() or ""
+                if _matches(title):
+                    return {"title": title, "via": "uia-descendant"}
+        except Exception:
+            pass
         return None
 
     dialog = _find_dialog()
@@ -893,11 +916,12 @@ def native_file_dialog_set_path(
     directory = (dir_hint or "").strip() or (ntpath.dirname(raw) or "")
     name = ntpath.basename(raw)
 
-    # 聚焦对话框（点它的标题栏之外最稳：用 UIA set_focus）
-    try:
-        focus_window(dialog.get("title") or titles[0])
-    except Exception:
-        pass
+    # 前台已经是它就不要再 set_focus（模态子窗口 set_focus 常失败，且会抢走文件名的选中态）
+    if dialog.get("via") != "foreground":
+        try:
+            focus_window(dialog.get("title") or titles[0])
+        except Exception:
+            pass
 
     steps = []
     def _clear_and_type(text: str) -> None:
@@ -918,11 +942,11 @@ def native_file_dialog_set_path(
         _time.sleep(0.3)
         waited += 0.3
         if _find_dialog() is None:
-            return {"ok": True, "dialog_title": dialog.get("title") or "",
+            return {"ok": True, "dialog_title": dialog.get("title") or "", "found_via": dialog.get("via"),
                     "dir": directory, "name": name, "used_enter": True,
                     "waited_s": round(waited, 1), "steps": steps}
     return {"ok": False, "reason": "still_open",
-            "dialog_title": dialog.get("title") or "",
+            "dialog_title": dialog.get("title") or "", "found_via": dialog.get("via"),
             "dir": directory, "name": name, "waited_s": round(waited, 1),
             "steps": steps,
             "hint": "窗口未关闭：多半是文件名被拒（试试只给文件名，或先 dir_hint 切目录）；"

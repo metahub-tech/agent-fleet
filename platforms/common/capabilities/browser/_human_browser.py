@@ -342,7 +342,22 @@ def url_matches(page_url: str, target_url: str) -> bool:
     return page_path.startswith(tgt_path)
 
 
-def wait_for_tab(bridge, profile_key: str, url: str, timeout_s: float = 8.0,
+def bridge_profile_key(profile: str) -> str:
+    """把 `human_browser` 的 profile 串换成**桥里的 profile_id**（与扩展烤入的一致）。
+
+    真机教训（2026-11-28）：这里曾误用 `_resolve_profile(...)[2]`（展开后的 udd 全路径），
+    而桥/扩展用的是 `human_dom_profile_id()`（`slug-<sha1[:8]>`）⇒ 永远匹配不上，
+    于是"导航其实成功了"却被报成 `navigated:false`（**假红**）。假红会诱导调用方重复导航，
+    反而打断正在加载的页面。
+    """
+    try:
+        from ..human_dom._ident import human_dom_profile_id
+        return human_dom_profile_id(profile)
+    except Exception:
+        return "default"
+
+
+def wait_for_tab(bridge, profile_key: str, url: str, timeout_s: float = 12.0,
                  poll_s: float = 0.25) -> str:
     """轮询桥上的 clients，等出现匹配 url 的标签页；返回**实测到的 url**（超时返回空串）。
 
@@ -407,7 +422,8 @@ _WARM_NAV_NOTE = {
     "navigated": " 已在现有窗口内导航到目标 url(未新开标签)。",
     "nav-failed": " 窗口内导航未成功, 请在窗口内手动导航。",
     "forwarded": " 已请求 Chrome 单例转发到目标 url, 并**实测**到该 url 的标签页。",
-    "forwarded-unverified": " 已请求单例转发, 但 8 秒内未在桥上看到该 url 的标签页(可能仍在加载或被拦)。",
+    "forwarded-unverified": " 已请求单例转发, 但 12 秒内未在桥上实测到该 url（可能仍在加载）——"
+                            "**不要重复导航**, 先用 human_dom_status 的 tabs[] 确认。",
 }
 
 
@@ -543,12 +559,12 @@ class HumanBrowserCapability(CapabilityModule):
                             nav = "nav-failed"
                             print(f"[human_browser] forward failed: {exc}", file=sys.stderr)
                     observed = ""
+                    bridge_key = bridge_profile_key(profile)
                     if url and nav in ("forwarded", "navigated"):
-                        observed = wait_for_tab(self._bridge, key, url, timeout_s=8.0)
-                        if nav == "forwarded" and not observed:
-                            nav = "forwarded-unverified"
-                        elif nav == "forwarded" and observed:
-                            nav = "forwarded"
+                        observed = wait_for_tab(self._bridge, bridge_key, url, timeout_s=12.0)
+                        nav = "forwarded" if observed else "forwarded-unverified"
+                        print(f"[human_browser] verify bridge_key={bridge_key} target={url} "
+                              f"observed={observed!r}", file=sys.stderr)
                     # 复用默认【不抢前台】(P0 治 #188): 仅 activate=True 才拉前台+最大化; 默认零重激活。
                     acted = _maybe_foreground(self._maximize_fn, udd, activate) if activate else False
                     print(f"[human_browser] reuse profile={key} via={warm['via']} nav={nav} "
@@ -558,7 +574,10 @@ class HumanBrowserCapability(CapabilityModule):
                         # opened 只回**实测**到的 url（没实测就留空并给 navigated:null），
                         # 不再把入参回显成"已打开"——那是假绿。
                         "opened": observed or ("" if url else "(chrome)"),
-                        "navigated": (True if observed else (False if url and nav == "forwarded-unverified" else None)),
+                        # 三态（真机教训）：true=实测到；"pending"=已发起但未实测到（**不要重复导航**）；
+                        # false=明确没发起/发起失败。不用 false 表示"没验到"，那会诱导重复导航。
+                        "navigated": (True if observed else
+                                      ("pending" if url and nav in ("forwarded-unverified", "no-port") else None)),
                         "requested_url": url or "",
                         "profile": key,
                         "reused": True, "reuse_via": warm["via"],
@@ -574,7 +593,7 @@ class HumanBrowserCapability(CapabilityModule):
                     cold_observed = wait_for_tab(self._bridge, key, url, timeout_s=8.0)
                 resp = {"ok": True,
                         "opened": cold_observed or ("" if url else "(chrome)"),
-                        "navigated": (True if cold_observed else (False if url and self._bridge is not None else None)),
+                        "navigated": (True if cold_observed else ("pending" if url else None)),
                         "requested_url": url or "",
                         "profile": key, "reused": False,
                         "debug_port": bool(debug_port), "webdriver_expected": bool(debug_port),

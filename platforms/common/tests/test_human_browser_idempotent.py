@@ -356,7 +356,7 @@ def test_warm_no_port_forwards_and_verifies_when_bridge_present(monkeypatch):
     rec = _PopenRecorder()
     monkeypatch.setattr(_hb.subprocess, "Popen", rec)
     prof = "~/.fleet/op-nav"
-    key = _hb._resolve_profile(prof)[2]          # 桥里的 profile_id 就是这个 key（可能带 hash）
+    key = _hb.bridge_profile_key(prof)           # 桥里的 profile_id == human_dom_profile_id（不是 udd 全路径）
     bridge = _FakeBridge([(key, "https://a.com/old")])
     import threading
     threading.Timer(0.2, lambda: bridge.add(key, "https://a.com/new-page?x=1")).start()
@@ -365,3 +365,29 @@ def test_warm_no_port_forwards_and_verifies_when_bridge_present(monkeypatch):
     assert len(rec.calls) == 1                      # 恰好一次转发
     assert r["navigated"] is True
     assert r["opened"].startswith("https://a.com/new-page")
+
+
+# --- 假红回归：桥键必须用 human_dom_profile_id，不是 udd 全路径 ----------
+
+def test_bridge_profile_key_matches_baked_profile_id():
+    """`wait_for_tab` 的键必须与扩展烤入的 profile_id 同源，否则永远匹配不上（导航假红的根因）。"""
+    from capabilities.human_dom._ident import human_dom_profile_id
+    prof = "~/.fleet/publisher"
+    assert _hb.bridge_profile_key(prof) == human_dom_profile_id(prof)
+    assert _hb.bridge_profile_key(prof) != _hb._resolve_profile(prof)[2]
+
+
+def test_navigated_tri_state_pending_when_unverified(monkeypatch):
+    """已发起导航但 12s 内没实测到 ⇒ "pending"（**不是 false**，false 会诱导重复导航）。"""
+    _hb._LAUNCHED.clear()
+    monkeypatch.setattr(_hb, "_chrome_binary", lambda: "/fake/chrome")
+    monkeypatch.setattr(_hb, "_probe_debug_port", lambda udd, **kw: None)
+    monkeypatch.setattr(_hb, "_detect_reuse", lambda key, udd, **kw: {"via": "profile-lock", "port": None})
+    monkeypatch.setattr(_hb, "wait_for_tab", lambda *a, **k: "")      # 永不出现
+    rec = _PopenRecorder(); monkeypatch.setattr(_hb.subprocess, "Popen", rec)
+    key = _hb.bridge_profile_key("~/.fleet/op-pend")
+    bridge = _FakeBridge([(key, "https://a.com/old")])
+    cap = _hb.HumanBrowserCapability(bridge_port=8779, bridge=bridge)
+    r = _open_fn(cap)("https://a.com/new", profile="~/.fleet/op-pend")
+    assert r["navigated"] == "pending" and r["opened"] == ""
+    assert "不要重复导航" in _hb._WARM_NAV_NOTE["forwarded-unverified"]
