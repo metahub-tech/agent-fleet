@@ -342,6 +342,19 @@ human_dom_read_images(selector="<封面容器>") → 看 images[].box / natural�
 | 头条 | `<img>` | img 计数 + `src` 域名 | — |
 | CSDN | `<img>` 但**懒加载** | **先 `scroll_into_view` 再 `read_images`**（实测：`i-blog.csdnimg.cn/direct/…`，`box=160px`） | 未滚动时区域未渲染 ⇒ 返回 0 张，会被误读成"没设" |
 
+### 「找封面容器」的三级策略（不要赌 class 名）
+
+真机：头条 `[class*=cover]` 恒为 **0 张**，`[class*=publish]` 才有 5 张；CSDN 的 class 也是哈希。
+⇒ 按 class 子串找容器在多个平台不可靠。按可靠性排序：
+
+| 级 | 做法 | 适用 |
+|---|---|---|
+| 1 | `scroll_into_view(元素)` → 用返回的 `value.screen.box` 当 `region` → `read_images(region=…)` | **首选**，不依赖 class，且顺带解决懒加载 |
+| 2 | `read_images(selector=…)` | 选择器确定且稳定时 |
+| 3 | 整页 `read_images()` + **平台图床域名 + `box.width ≥ 100`** | 兜底，排除 24px 工具栏图标 |
+
+> `region` 是**屏幕像素**（与 `tap` 同空间）；工具内部会换算到视口再做相交判断。
+
 > 2026-11-28 三行均已实测命中：公众号 `background`（8/8）、知乎 `natural`（1200×675）、
 > CSDN `先滚后读`（8/8，`exit 0`，只读未点发布）。
 

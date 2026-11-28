@@ -118,7 +118,18 @@ function domReadImages(m){
     try{ return document.querySelector(sel); }catch(e){ return null; }
   })();
   if(!scope) return {ok:false, reason:"not_found"};
-  const region = Array.isArray(m.region) && m.region.length === 4 ? m.region.map(Number) : null;
+  // region 用**屏幕坐标**（与 tap 同空间）；内部比较用视口坐标，这里先换算。
+  // 真机教训：文档说"屏幕像素"、实现却直接和 getBoundingClientRect() 比（视口），
+  // 一旦页面滚动过就对不上——而滚动恰恰是这个工具最常见的用法。
+  let region = null;
+  if(Array.isArray(m.region) && m.region.length === 4){
+    const g = geom();
+    const chrome = (g.outerH - g.innerH);
+    region = [Number(m.region[0]) - g.screenX,
+              Number(m.region[1]) - g.screenY - chrome,
+              Number(m.region[2]) - g.screenX,
+              Number(m.region[3]) - g.screenY - chrome];
+  }
   const limit = Math.max(1, Math.min(200, Number(m.limit || 50)));
   const out = [];
   const seen = new Set();

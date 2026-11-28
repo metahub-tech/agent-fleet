@@ -369,8 +369,11 @@ class HumanDomCapability(CapabilityModule):
             「拖拽或选择封面」这段文案一直存在于 DOM（哪怕封面已设成图），而骨架占位也可能是个 img。
             正确判据是"该区域里是否出现了真图、尺寸对不对"。
 
-            - `selector`：限定区域（如封面容器）；留空 = 整页；
-            - `region`：屏幕像素 `"left,top,right,bottom"`，与 `tap` 同坐标空间（可选）；
+            - `selector`：限定区域（如封面容器）；留空 = 整页。
+              ⚠️ **不要用 class 子串当容器判据**：头条/CSDN 的 class 是哈希或语义不同，
+              `[class*=cover]` 在头条上恒为 0 张（真机实测）——会被误读成"封面没设"；
+            - `region`：**屏幕像素** `"left,top,right,bottom"`，与 `tap` 同坐标空间（推荐）。
+              与 `scroll_into_view` 配合最稳：拿它返回的 `value.screen.box` 直接当 `region`；
             - `limit`：最多返回多少张（默认 50，按**面积从大到小**排序，大图（封面）在前）；
             - 返回每张图的 `src` / `kind`(img|background) / `box`(屏幕坐标) / `natural`(原始像素) / `alt`。
 
@@ -387,6 +390,11 @@ class HumanDomCapability(CapabilityModule):
             ⚠️ **`natural` 不是万能判据** —— 不同平台要不同组合（判据不能跨平台套用）。
             另外本工具只反映**当前 DOM 里已存在/已渲染**的图：懒加载区域在滚进视口前可能是空的，
             所以"区域里没有图"先 `scroll_into_view` 再读一次，别直接判"没设"。
+
+            **推荐的查找策略（三级，从稳到糙）**：
+            1) `scroll_into_view(元素)` 拿 `value.screen.box` → `read_images(region=…)`（最稳，不依赖 class）；
+            2) `read_images(selector=…)`：选择器确定且稳定时可用（**别用 class 子串**）；
+            3) 整页 `read_images()` + **平台图床域名 + `box.width ≥ 100`** 过滤（兜底，排除工具栏图标）。
             """
             pid = resolve_profile_id(bridge, profile)
             payload = {"selector": (selector or "").strip(), "limit": int(limit)}

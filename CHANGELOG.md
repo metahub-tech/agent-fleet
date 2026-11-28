@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **补「封面必须显式保存草稿」规律与文件对话框实现要点**：CSDN 实测与公众号同规律——**自动保存不覆盖封面**，不点「保存草稿」刷新后 `read_images` 归零；判据顺序固定为 `scroll_into_view → read_images → 看 kind/src/box(natural)`。另记录 `native_file_dialog_set_path`（P2）的真机要点：**先 Ctrl+A 清空**（否则 `a.pnga.png`）、**先设目录再设文件名**（全路径会报「文件名无效」）、回车后须等窗口消失。判据矩阵三行（公众号 background / 知乎 natural / CSDN 先滚后读）均已实测命中。
 
+- **`read_images` 的 `region` 修正为屏幕坐标 + 三级查找策略**：真机发现文档写"屏幕像素"而实现直接与 `getBoundingClientRect()`（视口）比较——页面滚动过就对不上，而滚动恰是该工具最常见用法（头条 `[class*=cover]` 恒为 0 张）。现在扩展先按 `screenX/screenY/chrome` 把 region 换算成视口再判。文档补三级策略：① `scroll_into_view` 取 `value.screen.box` 当 region（首选，不依赖 class 且解决懒加载）② selector（**别用 class 子串**）③ 整页 + 平台图床域名 + `box.width≥100` 兜底。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
