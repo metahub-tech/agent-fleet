@@ -42,8 +42,18 @@ class DomBridge:
                         c["last_active_ts"] = time.monotonic()  # 最近活跃 → 省略 profile 解析优先它
 
     def _active(self, profile_id):
+        """同一 profile 多标签时选谁：**focused 优先**，其次 active，最后取第一个。
+
+        2026-11-28 真机：多标签连着同一 profile 时，`read`/`fill` 会在标签之间漂移
+        （同一 profile 的多个 content script 都连着桥），盲操作 = 在错的页面上点击。
+        `document.hasFocus()` 是"用户当前真的在这个标签上"的最强信号，比 `!hidden` 准
+        （多个标签可以同时未隐藏，但只有一个持有焦点）。
+        """
         with self._lock:
             group = [c for c in self._clients if c["profile_id"] == profile_id]
+        focused = [c for c in group if c.get("focused")]
+        if focused:
+            return focused[0]
         for c in group:
             if c["active"]:
                 return c
