@@ -19,6 +19,16 @@ def template_hash(template_dir=None) -> str:
 def prepare_extension(out_dir: str, bridge_port: int, profile_id: str, template_dir=None) -> str:
     tpl = Path(template_dir) if template_dir else _TEMPLATE
     out = Path(out_dir)
+    # 重烤会 rmtree —— 必须保住 `loaded.json`：它记录"这个副本曾被装进 Chrome"，
+    # 删掉会让 human_dom_status 在同一台正在跑的浏览器上显示 `installed=false`（说谎）。
+    # 2026-11-28 实测踩到：无端口模式下没有 CDP 安装步骤去重写该标记，重烤一次状态就翻。
+    prev_loaded = None
+    try:
+        marker = out / "loaded.json"
+        if marker.exists():
+            prev_loaded = marker.read_text(encoding="utf-8")
+    except Exception:
+        prev_loaded = None
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(tpl, out)
@@ -36,4 +46,9 @@ def prepare_extension(out_dir: str, bridge_port: int, profile_id: str, template_
     (out / "meta.json").write_text(
         json.dumps({"profile_id": profile_id, "bridge_port": int(bridge_port),
                     "tpl_hash": template_hash(template_dir)}), encoding="utf-8")
+    if prev_loaded:
+        try:
+            (out / "loaded.json").write_text(prev_loaded, encoding="utf-8")
+        except Exception:
+            pass
     return str(out)

@@ -83,8 +83,10 @@ def compute_status(ext_root, self_bridge_port=None, connected_ids=frozenset()):
         except Exception:
             continue
         pid = meta.get("profile_id")
-        out.append({"profile_id": pid, "installed": _installed_on_disk(subdir),
-                    "bridge_port": meta.get("bridge_port"), "connected": pid in connected_ids})
+        connected = pid in connected_ids
+        # 盘上标记 or 当前连桥 —— 后者是更强的证据（扩展真的在浏览器里跑着）
+        out.append({"profile_id": pid, "installed": _installed_on_disk(subdir) or connected,
+                    "bridge_port": meta.get("bridge_port"), "connected": connected})
     return out
 
 
@@ -114,11 +116,13 @@ def profile_state(installed: bool, connected: bool) -> str:
     调用方（尤其无端口 D 模式）需要"该重装 / 该重连 / 该打开页面"三种不同动作，
     所以给一个稳定枚举，而不是让它自己解释两个布尔。
     """
+    # connected 蕴含 installed：能连桥就说明扩展确实被 Chrome 加载并在跑。
+    # 反过来 installed 只是盘上的历史标记，重烤/换机可能缺失 —— 所以 connected 优先。
+    if connected:
+        return "connected"
     if not installed:
         return "not_installed"
-    if not connected:
-        return "installed_but_not_loaded"
-    return "connected"
+    return "installed_but_not_loaded"
 
 
 def build_status(profiles):
