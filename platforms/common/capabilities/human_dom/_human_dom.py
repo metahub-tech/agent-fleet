@@ -289,8 +289,14 @@ class HumanDomCapability(CapabilityModule):
             installed=扩展已装入该 profile(纯盘扫描 loaded.json 标记, 报所有已装副本、不按桥端口过滤);
             connected=该 profile 当前连在【本 server 的桥】; 每条 bridge_port 是它烤入的桥端口。
             关键: installed=true/connected=false ≠ 未安装 —— 别重装, 重开 human_browser_open 或导航到目标页即可(见 hint)。"""
-            connected = {c["profile_id"] for c in list(bridge._clients)}
+            clients = list(bridge._clients)
+            connected = {c["profile_id"] for c in clients}
+            wd = {c["profile_id"]: c.get("webdriver") for c in clients}
             st = build_status(compute_status("~/.fleet/human-dom-ext", connected_ids=connected))
+            for p in st["profiles"]:
+                # 实测值：None = 旧扩展未上报（不是 false！），调用方据此判断"能不能当判据用"
+                if p["profile_id"] in wd:
+                    p["webdriver"] = wd.get(p["profile_id"])
             for p in st["profiles"]:              # 观测: 每 profile 带上 focused(带外查; 未连/旧扩展→None; 不影响 installed/connected)
                 p["focused"] = bridge.focus_state(p["profile_id"])
             return st

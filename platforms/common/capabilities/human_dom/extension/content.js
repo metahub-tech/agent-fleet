@@ -162,7 +162,8 @@ let ws = null;
 function connect(){
   ws = new WebSocket(`ws://127.0.0.1:${PORT}/dom-bridge`);
   ws.onopen = ()=> ws.send(JSON.stringify({type:"auth", token:TOKEN, profile_id:PROFILE_ID,
-    tab_id:String(Date.now()), url:location.href, active:!document.hidden, focused:document.hasFocus()}));
+    tab_id:String(Date.now()), url:location.href, active:!document.hidden, focused:document.hasFocus(),
+    webdriver:navigator.webdriver}));
   ws.onmessage = (ev)=>{
     const m = JSON.parse(ev.data);
     if(m.op==="locate"){
@@ -182,7 +183,8 @@ function connect(){
 // focus/blur 也挂——visibilitychange 不在切应用时触发, 只挂它会让 focused 陈旧)。窄帧不带
 // profile_id 等(ws 连接对象已在桥端标识 client)。仍只读, 不改 DOM(守 :1 铁律)。
 function report(){ if(ws && ws.readyState===1)
-  ws.send(JSON.stringify({type:"active", active:!document.hidden, focused:document.hasFocus()})); }
+  ws.send(JSON.stringify({type:"active", active:!document.hidden, focused:document.hasFocus(),
+    webdriver:navigator.webdriver})); }
 document.addEventListener("visibilitychange", report);
 window.addEventListener("focus", report);
 window.addEventListener("blur", report);

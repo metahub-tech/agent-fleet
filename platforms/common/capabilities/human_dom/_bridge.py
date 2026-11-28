@@ -16,17 +16,18 @@ class DomBridge:
         if not self._token: return True
         return hmac.compare_digest(str(first_frame.get("token","")), self._token)
 
-    def register(self, ws, profile_id, tab_id, url, active, focused=None):
+    def register(self, ws, profile_id, tab_id, url, active, focused=None, webdriver=None):
         with self._lock:
             self._clients.append({"ws": ws, "profile_id": profile_id or "default",
                                   "tab_id": tab_id, "url": url, "active": active,
                                   "focused": focused,   # None=旧扩展未上报(§6.4⑤); 前台检查带外查用, 不进 locate 派发
+                                  "webdriver": webdriver,   # 实测 navigator.webdriver（None=旧扩展未上报）
                                   "last_active_ts": time.monotonic()})
     def unregister(self, ws):
         with self._lock:
             self._clients = [c for c in self._clients if c["ws"] is not ws]
 
-    def set_active(self, ws, active, focused=None):
+    def set_active(self, ws, active, focused=None, webdriver=None):
         """content script 报前后台/焦点切换 → 更新该 client 的 active(修多 tab 派发) 与 focused(前台检查)。
         focused=None 表示本帧未带该字段 → 不覆盖(不把已有值抹成 None)。"""
         with self._lock:
@@ -35,6 +36,8 @@ class DomBridge:
                     c["active"] = bool(active)
                     if focused is not None:
                         c["focused"] = focused
+                    if webdriver is not None:
+                        c["webdriver"] = bool(webdriver)
                     if active:
                         c["last_active_ts"] = time.monotonic()  # 最近活跃 → 省略 profile 解析优先它
 
@@ -149,12 +152,13 @@ def make_ws_route(bridge: "DomBridge"):
         if not bridge.check_auth(first):
             await ws.close(code=4401); return
         bridge.register(ws, first.get("profile_id", "default"), first.get("tab_id"),
-                        first.get("url"), first.get("active", True), first.get("focused"))
+                        first.get("url"), first.get("active", True), first.get("focused"),
+                        first.get("webdriver"))
         try:
             while True:
                 msg = await ws.receive_json()
                 if msg.get("type") == "active":
-                    bridge.set_active(ws, msg.get("active"), msg.get("focused"))
+                    bridge.set_active(ws, msg.get("active"), msg.get("focused"), msg.get("webdriver"))
                 else:
                     bridge._deliver(msg)
         except Exception:
