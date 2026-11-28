@@ -546,6 +546,9 @@ class HumanDomCapability(CapabilityModule):
             - `verify_inconclusive`：元素里有文字但匹配不到片段（富文本拆块/插标记）——
               **写入可能已成功**，请先用 `human_dom_read` 独立确认再决定是否重试，**重试会覆盖内容**。
 
+            `query` 与 `css` 二选一即可：**`css` 可以单独使用（`query=""`）**——当目标没有可定位文案时
+            （如掘金摘要 `fill(query="", css="textarea")`），这比用 label 文案更可靠（label 不是 editable）。
+
             **能力边界**：`fill` 依赖"能按文案/角色定位到可编辑元素"。
             CodeMirror / 无 placeholder 的富文本容器定位不到（`target_not_found`），
             或定位到的是不可编辑容器（`target_not_editable`）——这两种都要改用
