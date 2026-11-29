@@ -128,6 +128,75 @@ function _blockChildren(root){
 function _rectPayload(r){
   return {left: r.left, top: r.top, width: r.width, height: r.height};
 }
+// ── 遮挡弹层：检测与关闭（2026-11-29 真机：功能引导蒙层挡住封面「替换」）──────
+// 判据：`position:fixed` + 覆盖较大视口面积 + 高 z-index 的节点（常见 portal 到 body 顶层）。
+// 只读模式返回候选与其中的按钮；dismiss 只点**明确的关闭类文案**（我知道了/知道了/关闭/跳过/×）。
+const _DISMISS_TEXTS = ["我知道了", "知道了", "知道了，下次再说", "关闭", "跳过", "不再提示", "取消", "×", "x"];
+function _overlayCandidates(){
+  const out = [];
+  for(const el of document.body ? document.body.querySelectorAll("div,section,aside") : []){
+    let cs;
+    try{ cs = getComputedStyle(el); }catch(e){ continue; }
+    if(cs.position !== "fixed" && cs.position !== "absolute") continue;
+    const r = el.getBoundingClientRect();
+    const area = r.width * r.height;
+    const vp = Math.max(1, innerWidth * innerHeight);
+    if(area / vp < 0.25) continue;                      // 盖住 <25% 视口的不算遮挡层
+    const zi = parseInt(cs.zIndex, 10);
+    if(Number.isFinite(zi) && zi < 10) continue;         // 低层级的不像蒙层
+    out.push({el, rect: r, z: Number.isFinite(zi) ? zi : 0, area});
+  }
+  // 面积大、z 高的排前面；同一节点被祖先覆盖时去掉祖先（保留最上层的小层）
+  out.sort((a, b) => (b.z - a.z) || (b.area - a.area));
+  return out.slice(0, 5);
+}
+function _dismissButtons(overlayEl){
+  const res = [];
+  const nodes = overlayEl.querySelectorAll("button,a,span,div,[role=button]");
+  for(const el of nodes){
+    const txt = String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+    if(!txt || txt.length > 12) continue;
+    const hit = _DISMISS_TEXTS.find(x => txt === x || txt.includes(x));
+    if(!hit) continue;
+    const r = el.getBoundingClientRect();
+    if(r.width <= 0 || r.height <= 0) continue;
+    res.push({text: txt, matched: hit, box: _rectPayload(r), tag: el.tagName.toLowerCase()});
+  }
+  // 去重（同文案取面积最小 = 最可能是按钮本身）
+  const seen = new Set(), uniq = [];
+  for(const b of res.sort((a, b) => (a.box.width * a.box.height) - (b.box.width * b.box.height))){
+    if(seen.has(b.text)) continue;
+    seen.add(b.text); uniq.push(b);
+  }
+  return uniq.slice(0, 6);
+}
+function domOverlays(m){
+  const cands = _overlayCandidates();
+  return {ok:true, count: cands.length,
+          overlays: cands.map((c, i) => ({
+            index: i, box: _rectPayload(c.rect), z: c.z,
+            area_ratio: +(c.area / Math.max(1, innerWidth * innerHeight)).toFixed(2),
+            text: String(c.el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 120),
+            dismiss_buttons: _dismissButtons(c.el)
+          })),
+          geom: geom()};
+}
+function domDismissOverlay(m){
+  const cands = _overlayCandidates();
+  if(!cands.length) return {ok:true, dismissed: 0, note:"no overlay"};
+  const idx = Number.isInteger(m.index) ? m.index : 0;
+  const target = cands[Math.min(idx, cands.length - 1)];
+  const buttons = _dismissButtons(target.el);
+  if(!buttons.length) return {ok:false, reason:"no_dismiss_button", count: cands.length,
+                              text: String(target.el.innerText || "").slice(0, 120)};
+  const b = buttons[0];
+  const g = geom();
+  const cx = b.box.left + b.box.width / 2, cy = b.box.top + b.box.height / 2;
+  return {ok:true, dismissed: 1, button: b,
+          // 屏幕坐标（screenY + chrome + top），由服务端/调用方直接 tap
+          vp: [cx, cy], chrome_px: (g.outerH - g.innerH), geom: g};
+}
+
 function domBlocks(m){
   const root = _editorRoot(m.selector);
   if(!root) return {ok:false, reason:"not_found"};
@@ -420,7 +489,7 @@ function probeAt(m){
 }
 // 扩展协议版本：服务端按它判断"客户端是否支持某个 op"（工具存在 ≠ 能力可用）。
 // 每当新增/改动 op，**必须 +1**，并同步 human_dom 侧 REQUIRED_EXT_VERSION。
-const EXT_VERSION = 5;   // 5: 新增 blocks/caret/select_block（编辑器内定位）
+const EXT_VERSION = 7;   // 7: overlays/dismiss_overlay（遮挡弹层）
 
 let ws = null;
 function connect(){
@@ -440,6 +509,18 @@ function connect(){
     }
     if(m.op==="read"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domRead(m)))); return; }
     if(m.op==="set_file"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domSetFile(m)))); return; }
+    if(m.op==="activate_url"){
+      // 无 CDP 模式下唯一可靠的"切到指定标签页"路径：交给后台用 chrome.tabs 处理。
+      try{
+        chrome.runtime.sendMessage({type:"activate_url", url_substring:m.url_substring || ""},
+          (resp)=>{ ws.send(JSON.stringify(Object.assign({id:m.id}, resp || {ok:false, reason:"no_response"}))); });
+      }catch(e){
+        ws.send(JSON.stringify({id:m.id, ok:false, reason:"no_extension_context", error:String(e && e.message || e)}));
+      }
+      return;
+    }
+    if(m.op==="overlays"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domOverlays(m)))); return; }
+    if(m.op==="dismiss_overlay"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domDismissOverlay(m)))); return; }
     if(m.op==="blocks"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domBlocks(m)))); return; }
     if(m.op==="caret"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domCaret(m)))); return; }
     if(m.op==="select_block"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domSelectBlock(m)))); return; }

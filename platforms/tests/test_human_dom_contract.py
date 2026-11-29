@@ -64,7 +64,8 @@ def test_registers_expected_tools():
         "human_dom_status", "human_dom_focused",
         "human_dom_read", "human_dom_set_file", "human_dom_scroll_into_view",
         "human_dom_read_images", "human_dom_blocks", "human_dom_caret",
-        "human_dom_select_block",
+        "human_dom_select_block", "human_dom_activate_tab",
+        "human_dom_overlays", "human_dom_dismiss_overlay",
     }, f"human_dom 工具名变了：{sorted(tool_funcs)}"
     assert source.count("@mcp.tool") == len(tool_funcs), "装饰器数量与工具函数数量不一致"
     assert len(_registered_names()) == len(tool_funcs), (

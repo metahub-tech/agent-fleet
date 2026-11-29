@@ -45,6 +45,22 @@ class DomBridge:
                     if active:
                         c["last_active_ts"] = time.monotonic()  # 最近活跃 → 省略 profile 解析优先它
 
+    def client_for_tab(self, profile_id, tab_url_contains=None):
+        """按 profile（可选：url 子串）选一个 content script 连接。
+
+        `tab_url_contains` 用于**多标签**场景：把请求路由到 url 含该子串的那个标签页，
+        这样"读哪一页"不再依赖"哪一页恰好在后台/前台"。
+        """
+        with self._lock:
+            group = [c for c in self._clients if c["profile_id"] == profile_id]
+        if not tab_url_contains:
+            return self._active(profile_id)
+        needle = str(tab_url_contains).lower()
+        hits = [c for c in group if needle in str(c.get("url") or "").lower()]
+        if len(hits) == 1:
+            return hits[0]
+        return None
+
     def client_ext_version(self, profile_id):
         """该 profile 活跃 client 上报的扩展协议版本；旧扩展/未连接返回 None。"""
         c = self._active(profile_id)
@@ -132,7 +148,7 @@ class DomBridge:
                 self._pending.pop(rid, None)
 
     async def request(self, op: str, payload: dict, profile_id: str = "default",
-                      timeout: float = 5.0) -> dict:
+                      timeout: float = 5.0, tab_url_contains=None) -> dict:
         """通用请求-应答：向该 profile 的活跃 client 发 {id, op, **payload} 并等 reply。
 
         与 `locate` 共用 pending/future 与跨线程投递，只是 op 可扩展 —— 这样加 `read` /

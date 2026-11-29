@@ -41,3 +41,39 @@ def test_scroll_into_view_reports_zero_box():
     src = _src()
     assert 'reason": "zero_box"' in src or "zero_box" in src
     assert "human_dom_blocks" in src
+
+
+# --- 多标签：按 url 子串路由/激活（无 CDP）---------------------------------
+
+def test_activate_tab_tool_exists_and_documents_no_cdp():
+    src = _src()
+    assert "async def human_dom_activate_tab" in src
+    assert "chrome.tabs" in src or "不需要 CDP" in src
+    assert "ambiguous" in src
+
+
+def test_read_family_accepts_tab_parameter():
+    """读类工具要能**直接指定标签页**，不依赖"当前页"。"""
+    src = _src()
+    import re
+    for name in ("human_dom_read", "human_dom_read_images", "human_dom_blocks"):
+        m = re.search(rf"async def {name}\((.*?)\) -> dict:", src, re.S)
+        assert m and "tab: str" in m.group(1), name
+
+
+# --- 遮挡弹层：先检测、再只点"关闭类文案" --------------------------------
+
+def test_overlay_tools_exist():
+    src = _src()
+    assert "async def human_dom_overlays" in src
+    assert "async def human_dom_dismiss_overlay" in src
+
+
+def test_dismiss_only_uses_known_close_texts():
+    """只点「我知道了/关闭/跳过/×」这类文案，不点蒙层本身（否则可能点到背后业务按钮）。"""
+    src = _src()
+    assert "no_dismiss_button" in src
+    ext = (Path(__file__).resolve().parents[1] / "capabilities" / "human_dom" /
+           "extension" / "content.js").read_text(encoding="utf-8")
+    for word in ("我知道了", "关闭", "跳过", "不再提示"):
+        assert word in ext

@@ -214,7 +214,7 @@ def profile_state(installed: bool, connected: bool) -> str:
 
 
 #: 当前扩展协议版本；新增/改动 op 时 +1（与 extension/content.js 的 EXT_VERSION 同步）。
-EXT_VERSION = 5
+EXT_VERSION = 7
 
 #: 各 op 要求的最低扩展版本：服务端工具存在 ≠ 客户端支持该 op。
 OP_MIN_EXT = {
@@ -225,6 +225,9 @@ OP_MIN_EXT = {
     "blocks": EXT_VERSION,
     "caret": EXT_VERSION,
     "select_block": EXT_VERSION,
+    "activate_url": EXT_VERSION,
+    "overlays": EXT_VERSION,
+    "dismiss_overlay": EXT_VERSION,
 }
 
 
@@ -325,7 +328,7 @@ class HumanDomCapability(CapabilityModule):
 
         @mcp.tool
         async def human_dom_read(selector: str, mode: str = "text", attr: str = "",
-                                 index: int = -1, attrs: str = "",
+                                 index: int = -1, attrs: str = "", tab: str = "",
                                  profile: str = "", frame: str = "", frame_index: int = -1,
                                  max_chars: int = 20000, filter_visible: bool = False,
                                  filter_attr: str = "", filter_nonempty: bool = False) -> dict:
@@ -358,7 +361,8 @@ class HumanDomCapability(CapabilityModule):
                        "filter": {"visible": bool(filter_visible), "attr": filter_attr or "",
                                   "nonEmpty": bool(filter_nonempty)}}
             try:
-                r = await bridge.request("read", payload, profile_id=pid, timeout=5.0)
+                r = await bridge.request("read", payload, profile_id=pid, timeout=5.0,
+                                         tab_url_contains=(tab or "").strip() or None)
             except Exception as e:
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}",
@@ -377,6 +381,31 @@ class HumanDomCapability(CapabilityModule):
                 except Exception:
                     r["value"]["space"] = "viewport"   # 换算失败明确标注，不假装
                 r.pop("geom", None)
+            r["resolved_profile"] = pid
+            return r
+
+        @mcp.tool
+        async def human_dom_activate_tab(url_substring: str, profile: str = "") -> dict:
+            """把**url 含该子串的标签页**切到前台（扩展 `chrome.tabs` API，**不需要 CDP**）。
+
+            **为什么需要**：无调试端口时 `activate_tab`（CDP）不可用，`Ctrl+Tab` 轮转也不可靠
+            （真机 8 次未命中）。多标签场景下，"把某页切到前台"必须有确定手段，否则读到的
+            可能仍是别的页（`read().frame_url` 会当场暴露）。
+
+            唯一命中才切；多个命中报 `ambiguous` 并给候选；没有命中报 `not_found`。
+            返回 `{ok, tab_id, url}`（url 是**激活后**实测值）。
+            """
+            pid = resolve_profile_id(bridge, profile)
+            needle = (url_substring or "").strip()
+            if not needle:
+                return {"ok": False, "reason": "bad_request", "error": "url_substring 不能为空"}
+            try:
+                r = await bridge.request("activate_url", {"url_substring": needle},
+                                         profile_id=pid, timeout=5.0)
+            except Exception as e:
+                return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
+                        "error": f"{type(e).__name__}: {e}"}
+            r.pop("id", None)
             r["resolved_profile"] = pid
             return r
 
@@ -434,7 +463,66 @@ class HumanDomCapability(CapabilityModule):
             return r
 
         @mcp.tool
-        async def human_dom_blocks(selector: str = "", limit: int = 200, profile: str = "") -> dict:
+        async def human_dom_overlays(tab: str = "", profile: str = "") -> dict:
+            """检测**遮挡弹层**（功能引导/蒙层），返回其文本与可关闭按钮（只读）。
+
+            真机（2026-11-29）：公众号先弹「支持添加话题卡片」引导层，正好盖住封面「替换」按钮；
+            此时 `tap` 会点到蒙层上、`locate("替换")` 也返回空（hover 才渲染）。
+            ⇒ 操作前先查这个：`overlays[].dismiss_buttons[]` 里有「我知道了」这类按钮时，
+            用 `human_dom_dismiss_overlay()` 关掉再继续。
+
+            判据：`position:fixed|absolute` + 覆盖 ≥25% 视口 + 有 z-index。返回每层的
+            `box / z / area_ratio / text / dismiss_buttons[{text, box}]`。
+            """
+            pid = resolve_profile_id(bridge, profile)
+            try:
+                r = await bridge.request("overlays", {}, profile_id=pid, timeout=5.0,
+                                         tab_url_contains=(tab or "").strip() or None)
+            except Exception as e:
+                return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
+                        "error": f"{type(e).__name__}: {e}"}
+            r.pop("id", None)
+            r["resolved_profile"] = pid
+            return r
+
+        @mcp.tool
+        async def human_dom_dismiss_overlay(index: int = 0, tab: str = "", profile: str = "") -> dict:
+            """关掉第 N 个遮挡弹层：只在「我知道了/知道了/关闭/跳过/不再提示/×」上点一次。
+
+            **只点明确的关闭类文案**，不猜坐标、不点蒙层本身（避免点到背后的业务按钮）。
+            返回 `{ok, dismissed, button:{text, box}}`；没有可识别按钮时报 `no_dismiss_button`
+            并带回蒙层文本，让调用方决定是否人工处理。
+            """
+            pid = resolve_profile_id(bridge, profile)
+            try:
+                r = await bridge.request("dismiss_overlay", {"index": int(index)},
+                                         profile_id=pid, timeout=5.0,
+                                         tab_url_contains=(tab or "").strip() or None)
+            except Exception as e:
+                return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
+                        "error": f"{type(e).__name__}: {e}"}
+            r.pop("id", None)
+            if r.get("ok") and r.get("vp"):
+                g = r.get("geom") or {}
+                chrome = int(g.get("outerH", 0) - g.get("innerH", 0))
+                sx = float(r["vp"][0]) + float(g.get("screenX", 0) or 0)
+                sy = float(r["vp"][1]) + float(g.get("screenY", 0) or 0) + chrome
+                r["screen"] = [sx, sy]
+                try:
+                    tap(int(round(sx)), int(round(sy)))
+                    r["clicked"] = True
+                except Exception as e:
+                    r["clicked"] = False
+                    r["click_error"] = f"{type(e).__name__}: {e}"
+            r.pop("geom", None)
+            r.pop("chrome_px", None)
+            r.pop("vp", None)
+            r["resolved_profile"] = pid
+            return r
+
+        @mcp.tool
+        async def human_dom_blocks(selector: str = "", limit: int = 200, tab: str = "",
+                                   profile: str = "") -> dict:
             """列出编辑器内的**块级子节点**（p/h1..h6/li/figure/img…），带索引与屏幕坐标。
 
             **为什么需要**：富文本编辑器（ProseMirror/Draft.js）里，段落的 `query` 命中可能返回
@@ -448,7 +536,8 @@ class HumanDomCapability(CapabilityModule):
             pid = resolve_profile_id(bridge, profile)
             payload = {"selector": (selector or "").strip(), "limit": int(limit)}
             try:
-                r = await bridge.request("blocks", payload, profile_id=pid, timeout=5.0)
+                r = await bridge.request("blocks", payload, profile_id=pid, timeout=5.0,
+                                         tab_url_contains=(tab or "").strip() or None)
             except Exception as e:
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}",
@@ -513,7 +602,7 @@ class HumanDomCapability(CapabilityModule):
 
         @mcp.tool
         async def human_dom_read_images(selector: str = "", region: str = "",
-                                        limit: int = 50, profile: str = "") -> dict:
+                                        limit: int = 50, tab: str = "", profile: str = "") -> dict:
             """读区域内**真图片**（img + CSS 背景图），带屏幕坐标与自然尺寸。
 
             **为什么需要它**：像"公众号封面设成功了没"这类判断，**文本判据会骗人** ——
@@ -559,7 +648,8 @@ class HumanDomCapability(CapabilityModule):
                     return {"ok": False, "reason": "bad_request",
                             "error": "region 需要 \"left,top,right,bottom\"", "resolved_profile": pid}
             try:
-                r = await bridge.request("read_images", payload, profile_id=pid, timeout=8.0)
+                r = await bridge.request("read_images", payload, profile_id=pid, timeout=8.0,
+                                         tab_url_contains=(tab or "").strip() or None)
             except Exception as e:
                 outdated = ext_outdated_error(bridge, pid, "read_images",
                                               {"resolved_profile": pid})
@@ -698,4 +788,6 @@ class HumanDomCapability(CapabilityModule):
         return ["human_dom_locate", "human_dom_tap", "human_dom_fill", "human_dom_status",
                 "human_dom_focused", "human_dom_read", "human_dom_set_file",
                 "human_dom_scroll_into_view", "human_dom_read_images",
-                "human_dom_blocks", "human_dom_caret", "human_dom_select_block"]
+                "human_dom_blocks", "human_dom_caret", "human_dom_select_block",
+                "human_dom_activate_tab", "human_dom_overlays",
+                "human_dom_dismiss_overlay"]
