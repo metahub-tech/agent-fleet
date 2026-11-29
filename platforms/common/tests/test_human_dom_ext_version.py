@@ -78,3 +78,23 @@ def test_read_images_doc_mentions_natural_is_not_universal():
     src = inspect.getsource(_human_dom.HumanDomCapability)
     assert "natural" in src and "background" in src
     assert "不是万能判据" in src or "不能跨平台" in src
+
+
+def test_every_new_op_maps_to_ext_outdated():
+    """所有"新版本才有"的 op，失败时都必须能报 ext_outdated（而不是 TimeoutError）。
+
+    真机（2026-11-29）：新增 blocks/caret/select_block/activate_url/overlays/dismiss_overlay 后
+    只给前两个映射了 ext_outdated，其余仍超时 ⇒ 操作员以为"桥挂了"，排查 20 分钟。
+    这条用例按 `OP_MIN_EXT` 的键逐项检查调用点。
+    """
+    import inspect
+    from capabilities.human_dom import _human_dom
+    src = inspect.getsource(_human_dom.HumanDomCapability)
+    for op in _human_dom.OP_MIN_EXT:
+        # `read:html` / `read:attrs` 是 mode 变体（同属 `request("read")` 的失败路径）
+        call = 'request("read"' if ":" in op else f'request("{op}"'
+        assert f'"{op}"' in src or "read:{mode}" in src, op
+        idx = src.find(call)
+        assert idx != -1, f"{op} 找不到请求调用"
+        window = src[max(0, idx - 200): idx + 1500]
+        assert "ext_outdated_error" in window, f"{op} 缺少 ext_outdated 映射"

@@ -512,7 +512,9 @@ function connect(){
     if(m.op==="activate_url"){
       // 无 CDP 模式下唯一可靠的"切到指定标签页"路径：交给后台用 chrome.tabs 处理。
       try{
-        chrome.runtime.sendMessage({type:"activate_url", url_substring:m.url_substring || ""},
+        chrome.runtime.sendMessage({type:"activate_url", url_substring:m.url_substring || "",
+                                    pick: (Number.isInteger(m.pick) ? m.pick : -1),
+                                    tab_id: m.tab_id || 0},
           (resp)=>{ ws.send(JSON.stringify(Object.assign({id:m.id}, resp || {ok:false, reason:"no_response"}))); });
       }catch(e){
         ws.send(JSON.stringify({id:m.id, ok:false, reason:"no_extension_context", error:String(e && e.message || e)}));

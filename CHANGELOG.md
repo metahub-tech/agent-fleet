@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **多标签与遮挡弹层两个硬缺口：`human_dom_activate_tab` + `human_dom_overlays` / `human_dom_dismiss_overlay`**：① 无 CDP 时无法把指定标签页切到前台（真机 `Ctrl+Tab` 8 次未命中）⇒ 新增扩展后台 `background.js`（`chrome.tabs.update` + `chrome.windows.update`，只用扩展 API）+ `human_dom_activate_tab(url_substring)`（唯一命中才切，多命中报 `ambiguous`）；读类工具（`read`/`read_images`/`blocks`）新增 **`tab` 参数**，把请求路由到 url 含该子串的标签页（桥 `client_for_tab`），不再依赖"当前页"。② 功能引导蒙层遮挡导致点击落空（公众号封面「替换」）⇒ `human_dom_overlays()` 只读检测（fixed/absolute + ≥25% 视口 + z-index）、`human_dom_dismiss_overlay()` **只点明确的关闭类文案**（我知道了/关闭/跳过/不再提示/×），无按钮时返回蒙层文本。扩展版本 6→7。
 
+- **`human_dom_activate_tab` 支持 `pick` / `tab_id`（同一 URL 多标签）；新 op 全部映射 `ext_outdated`**：真机遇到同一草稿开了 3 个标签、URL 只差 `timestamp` ⇒ `ambiguous` 时可直接 `pick=<候选索引>` 或 `tab_id=<候选 id>`（后台 `chrome.tabs.update` 直选）。另修"新 op 超时看不出是扩展过旧"：`blocks`/`caret`/`select_block`/`activate_url`/`overlays`/`dismiss_overlay` 以及 `read(mode=html|attrs)` 的失败路径全部先判 `ext_outdated`，版本不足时报 `{reason:"ext_outdated", required_ext_version, ext_version, hint}` 而不是 `TimeoutError`。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

@@ -364,6 +364,12 @@ class HumanDomCapability(CapabilityModule):
                 r = await bridge.request("read", payload, profile_id=pid, timeout=5.0,
                                          tab_url_contains=(tab or "").strip() or None)
             except Exception as e:
+                # `html`/`attrs` 是"新版本才有的 mode"：超时也要能指出"扩展太旧"，
+                # 否则调用方只看到 TimeoutError（真机 2026-11-29 踩过）。
+                outdated = ext_outdated_error(bridge, pid, f"read:{mode}" if mode in ("html", "attrs") else "read",
+                                              {"resolved_profile": pid})
+                if outdated:
+                    return outdated
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}",
                         "hint": "该 profile 没有可用标签页：服务重启后旧页面不会自动重连，"
@@ -385,7 +391,8 @@ class HumanDomCapability(CapabilityModule):
             return r
 
         @mcp.tool
-        async def human_dom_activate_tab(url_substring: str, profile: str = "") -> dict:
+        async def human_dom_activate_tab(url_substring: str, pick: int = -1, tab_id: int = 0,
+                                         profile: str = "") -> dict:
             """把**url 含该子串的标签页**切到前台（扩展 `chrome.tabs` API，**不需要 CDP**）。
 
             **为什么需要**：无调试端口时 `activate_tab`（CDP）不可用，`Ctrl+Tab` 轮转也不可靠
@@ -393,6 +400,8 @@ class HumanDomCapability(CapabilityModule):
             可能仍是别的页（`read().frame_url` 会当场暴露）。
 
             唯一命中才切；多个命中报 `ambiguous` 并给候选；没有命中报 `not_found`。
+            **同一 URL 开了多个标签**（URL 只差 timestamp）时，用 `pick=<候选索引>` 或
+            `tab_id=<候选里的 tab_id>` 直选——真机确实遇到 3 个同 URL 标签。
             返回 `{ok, tab_id, url}`（url 是**激活后**实测值）。
             """
             pid = resolve_profile_id(bridge, profile)
@@ -400,9 +409,15 @@ class HumanDomCapability(CapabilityModule):
             if not needle:
                 return {"ok": False, "reason": "bad_request", "error": "url_substring 不能为空"}
             try:
-                r = await bridge.request("activate_url", {"url_substring": needle},
-                                         profile_id=pid, timeout=5.0)
+                r = await bridge.request("activate_url",
+                                     {"url_substring": needle, "pick": int(pick),
+                                      "tab_id": int(tab_id)},
+                                     profile_id=pid, timeout=5.0)
             except Exception as e:
+                outdated = ext_outdated_error(bridge, pid, "activate_url",
+                                                  {"resolved_profile": pid})
+                if outdated:
+                    return outdated
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}"}
             r.pop("id", None)
@@ -479,6 +494,10 @@ class HumanDomCapability(CapabilityModule):
                 r = await bridge.request("overlays", {}, profile_id=pid, timeout=5.0,
                                          tab_url_contains=(tab or "").strip() or None)
             except Exception as e:
+                outdated = ext_outdated_error(bridge, pid, "overlays",
+                                              {"resolved_profile": pid})
+                if outdated:
+                    return outdated
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}"}
             r.pop("id", None)
@@ -499,6 +518,10 @@ class HumanDomCapability(CapabilityModule):
                                          profile_id=pid, timeout=5.0,
                                          tab_url_contains=(tab or "").strip() or None)
             except Exception as e:
+                outdated = ext_outdated_error(bridge, pid, "dismiss_overlay",
+                                              {"resolved_profile": pid})
+                if outdated:
+                    return outdated
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}"}
             r.pop("id", None)
@@ -539,6 +562,10 @@ class HumanDomCapability(CapabilityModule):
                 r = await bridge.request("blocks", payload, profile_id=pid, timeout=5.0,
                                          tab_url_contains=(tab or "").strip() or None)
             except Exception as e:
+                outdated = ext_outdated_error(bridge, pid, "blocks",
+                                              {"resolved_profile": pid})
+                if outdated:
+                    return outdated
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}",
                         "hint": "先 F5 刷新目标页（服务重启后 content script 不会自动重连）"}
@@ -572,6 +599,10 @@ class HumanDomCapability(CapabilityModule):
             try:
                 r = await bridge.request("caret", payload, profile_id=pid, timeout=5.0)
             except Exception as e:
+                outdated = ext_outdated_error(bridge, pid, "caret",
+                                                  {"resolved_profile": pid})
+                if outdated:
+                    return outdated
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}"}
             r.pop("id", None)
@@ -594,6 +625,10 @@ class HumanDomCapability(CapabilityModule):
             try:
                 r = await bridge.request("select_block", payload, profile_id=pid, timeout=5.0)
             except Exception as e:
+                outdated = ext_outdated_error(bridge, pid, "select_block",
+                                                  {"resolved_profile": pid})
+                if outdated:
+                    return outdated
                 return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
                         "error": f"{type(e).__name__}: {e}"}
             r.pop("id", None)

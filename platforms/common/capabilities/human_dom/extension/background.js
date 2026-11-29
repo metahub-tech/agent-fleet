@@ -21,14 +21,40 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   // 2) 按 url 子串找标签页并切前台
   if (msg.type === "activate_url") {
+    // tab_id 直选（多标签同 URL 时唯一确定的办法）
+    if (msg.tab_id) {
+      chrome.tabs.update(Number(msg.tab_id), { active: true }, () => {
+        const err = chrome.runtime.lastError;
+        chrome.tabs.get(Number(msg.tab_id), (tab) => {
+          chrome.windows.update(tab.windowId, { focused: true }, () => {
+            sendResponse({ ok: !err, tab_id: Number(msg.tab_id), url: (tab && tab.url) || "",
+                           error: err && err.message });
+          });
+        });
+      });
+      return true;
+    }
     const needle = String(msg.url_substring || "").toLowerCase();
     if (!needle) { sendResponse({ ok: false, reason: "bad_request" }); return; }
     chrome.tabs.query({}, (tabs) => {
       const hits = (tabs || []).filter(t => String(t.url || "").toLowerCase().includes(needle));
       if (!hits.length) { sendResponse({ ok: false, reason: "not_found", count: 0 }); return; }
       if (hits.length > 1) {
-        sendResponse({ ok: false, reason: "ambiguous", count: hits.length,
-                       candidates: hits.slice(0, 8).map(t => ({ tab_id: t.id, url: t.url })) });
+        const pick = Number.isInteger(msg.pick) ? msg.pick : -1;
+        if (pick < 0 || pick >= hits.length) {
+          sendResponse({ ok: false, reason: "ambiguous", count: hits.length,
+                         candidates: hits.slice(0, 8).map(t => ({ tab_id: t.id, url: t.url })),
+                         hint: "传 pick=<索引> 或 tab_id=<候选里的 tab_id> 再调一次" });
+          return;
+        }
+        const chosen = hits[pick];
+        chrome.tabs.update(chosen.id, { active: true }, () => {
+          const err = chrome.runtime.lastError;
+          chrome.windows.update(chosen.windowId, { focused: true }, () => {
+            sendResponse({ ok: !err, tab_id: chosen.id, url: chosen.url || "",
+                           picked: pick, error: err && err.message });
+          });
+        });
         return;
       }
       const tab = hits[0];
