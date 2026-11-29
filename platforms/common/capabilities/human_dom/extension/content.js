@@ -108,6 +108,91 @@ function scrollTarget(m){
   }
   return best;
 }
+// ── 编辑器内定位：块枚举 / caret / 选块（2026-11-29 真机缺口）──────────────
+// 背景：公众号 .ProseMirror 里的段落用 query 命中后 rect 可能是 0×0（克隆/虚拟节点），
+// 于是"点段落"没有落点、图片总落到粘贴末尾。这里提供按**块索引**定位的最小白名单。
+const _BLOCK_TAGS = /^(P|DIV|H1|H2|H3|H4|H5|H6|LI|BLOCKQUOTE|PRE|FIGURE|TABLE|UL|OL|HR|IMG)$/;
+function _editorRoot(sel){
+  const s = String(sel || "").trim();
+  if(s){ try{ return document.querySelector(s); }catch(e){ return null; } }
+  const cands = document.querySelectorAll('[contenteditable="true"], .ProseMirror, .DraftEditor-root, .CodeMirror');
+  return cands.length ? cands[cands.length - 1] : null;
+}
+function _blockChildren(root){
+  const out = [];
+  for(const el of (root && root.children) || []){
+    if(_BLOCK_TAGS.test(el.tagName)) out.push(el);
+  }
+  return out;
+}
+function _rectPayload(r){
+  return {left: r.left, top: r.top, width: r.width, height: r.height};
+}
+function domBlocks(m){
+  const root = _editorRoot(m.selector);
+  if(!root) return {ok:false, reason:"not_found"};
+  const limit = Math.max(1, Math.min(300, Number(m.limit || 200)));
+  const blocks = _blockChildren(root).map((el, i) => {
+    const r = el.getBoundingClientRect();
+    return {index: i, tag: el.tagName.toLowerCase(),
+            text: String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80),
+            box: _rectPayload(r), visible: r.width > 0 && r.height > 0,
+            isImage: el.tagName === "IMG" || !!el.querySelector("img")};
+  });
+  return {ok:true, count: blocks.length, blocks: blocks.slice(0, limit),
+          truncated: blocks.length > limit, root_tag: root.tagName.toLowerCase(),
+          root_box: _rectPayload(root.getBoundingClientRect()), geom: geom()};
+}
+function domCaret(m){
+  const root = _editorRoot(m.selector);
+  if(!root) return {ok:false, reason:"not_found"};
+  const blocks = _blockChildren(root);
+  const idx = Number.isInteger(m.index) ? m.index : 0;
+  if(idx < 0 || idx >= blocks.length){
+    return {ok:false, reason:"index_out_of_range", count: blocks.length};
+  }
+  const el = blocks[idx];
+  const mode = String(m.mode || "end");
+  try{
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(mode === "start");
+    const sel = window.getSelection();
+    sel.removeAllRanges(); sel.addRange(range);
+    if(root.focus) root.focus();
+    const r = range.getBoundingClientRect();
+    return {ok:true, index: idx, mode, tag: el.tagName.toLowerCase(),
+            text: String(el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 80),
+            caret_box: _rectPayload(r), geom: geom()};
+  }catch(e){
+    return {ok:false, reason:"caret_failed", error: String(e && e.message || e)};
+  }
+}
+function domSelectBlock(m){
+  const root = _editorRoot(m.selector);
+  if(!root) return {ok:false, reason:"not_found"};
+  const blocks = _blockChildren(root);
+  const idx = Number.isInteger(m.index) ? m.index : 0;
+  if(idx < 0 || idx >= blocks.length){
+    return {ok:false, reason:"index_out_of_range", count: blocks.length};
+  }
+  const el = blocks[idx];
+  try{
+    const range = document.createRange();
+    range.selectNode(el);
+    const sel = window.getSelection();
+    sel.removeAllRanges(); sel.addRange(range);
+    if(root.focus) root.focus();
+    const r = el.getBoundingClientRect();
+    return {ok:true, index: idx, tag: el.tagName.toLowerCase(),
+            selected_text: String(el.innerText || "").slice(0, 200),
+            box: _rectPayload(r), geom: geom(),
+            hint: "已选中该块；要删除就紧接一次 press_key('delete')（由 OS 层发送真实按键）"};
+  }catch(e){
+    return {ok:false, reason:"select_failed", error: String(e && e.message || e)};
+  }
+}
+
 function domReadImages(m){
   // 读"人能看到的那件事"：页面/区域内有哪些**真图片**（img + CSS 背景图），带 box 与自然尺寸。
   // 为什么不能只靠文本判据：公众号"拖拽或选择封面"这段文案**一直存在于 DOM**（哪怕封面已设成图），
@@ -355,6 +440,9 @@ function connect(){
     }
     if(m.op==="read"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domRead(m)))); return; }
     if(m.op==="set_file"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domSetFile(m)))); return; }
+    if(m.op==="blocks"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domBlocks(m)))); return; }
+    if(m.op==="caret"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domCaret(m)))); return; }
+    if(m.op==="select_block"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domSelectBlock(m)))); return; }
     if(m.op==="read_images"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domReadImages(m)))); return; }
     if(m.op==="scroll_into_view"){ ws.send(JSON.stringify(Object.assign({id:m.id}, domScrollIntoView(m)))); return; }
     if(m.op==="probe_at"){ ws.send(JSON.stringify(Object.assign({id:m.id}, probeAt(m)))); return; }

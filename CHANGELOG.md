@@ -73,6 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **第 11 条纪律："看起来不持久"先怀疑"打开方式"；并更正掘金草稿口径**：真机发现 `/editor/drafts/new` 每次是空白新稿（曾被判成"不持久"），而用 `/editor/drafts/<id>` 打开标题/正文原样都在 ⇒ **掘金草稿是持久的**。判据应是"用内容自身 id 重新打开还看不看得到"，不是"刷新当前 URL"。另记 `navigated:"pending"` 的真机验证：公众号一次 pending，调用方未重复导航、等 9s 读到正确 URL（三态确实阻止了二次导航打断加载）。
 
+- **新增编辑器内定位三件套：`human_dom_blocks` / `human_dom_caret` / `human_dom_select_block`**（真机缺口）：公众号 `.ProseMirror` 里的段落用 `query` 命中后 `rect=[0,0,0,0]`（克隆/虚拟节点）⇒ 点击无落点、图片总落到粘贴末尾；ProseMirror 里点图片选不中、`Delete/Backspace` 无效。现在可按**块索引**枚举（`{index,tag,text,box,screen,isImage}`）、把光标放到第 N 块的开头/结尾（`mode=start|end`）、以及选中第 N 块（随后发一次真实 `press_key('delete')` 删除）。另 `scroll_into_view` 对 **0×0 目标显式报 `zero_box`** 并指向 blocks/caret，不再给"点不到的成功"。扩展协议版本保持 4（新增 op 但向后兼容：旧客户端调新 op 会超时→`ext_outdated` 需版本判断，故下批随 content.js 变更统一 +1）。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

@@ -411,6 +411,13 @@ class HumanDomCapability(CapabilityModule):
                         "hint": "该 profile 没有可用标签页：服务重启后旧页面不会自动重连，"
                                 "先按 F5 刷新目标任务页（human_dom_status 里看 tabs_connected）"}
             r.pop("id", None)
+            box = (r.get("value") or {}) if isinstance(r.get("value"), dict) else {}
+            if r.get("ok") and (box.get("width", 0) <= 0 or box.get("height", 0) <= 0):
+                # 0×0 = 没有落点：多半是编辑器里的克隆/虚拟节点。别让调用方拿它去 tap。
+                return {"ok": False, "reason": "zero_box", "resolved_profile": pid,
+                        "value": box, "scroll_y": r.get("scroll_y"),
+                        "hint": "目标 rect 为 0×0（编辑器内的克隆/虚拟节点），点击没有落点。"
+                                "改用 human_dom_blocks 取块索引，再 human_dom_caret / human_dom_select_block"}
             if r.get("ok") and isinstance(r.get("value"), dict):
                 from ._geom import viewport_to_screen
                 g = r.get("geom") or {}
@@ -420,6 +427,84 @@ class HumanDomCapability(CapabilityModule):
                 except Exception:
                     r["value"] = {"viewport": r["value"], "space": "viewport"}
                 r.pop("geom", None)
+            r["resolved_profile"] = pid
+            return r
+
+        @mcp.tool
+        async def human_dom_blocks(selector: str = "", limit: int = 200, profile: str = "") -> dict:
+            """列出编辑器内的**块级子节点**（p/h1..h6/li/figure/img…），带索引与屏幕坐标。
+
+            **为什么需要**：富文本编辑器（ProseMirror/Draft.js）里，段落的 `query` 命中可能返回
+            `box=[0,0,0,0]`（克隆/虚拟节点）⇒ 点它没有落点、图片总落到粘贴末尾。
+            按**块索引**定位不依赖文本匹配，稳定得多。
+
+            `selector` 留空时自动挑最后一个 contenteditable/.ProseMirror/.DraftEditor-root/.CodeMirror。
+            返回 `blocks[]`：`{index, tag, text(前 80 字), box(视口), visible, isImage}`，
+            以及 `root_box`（编辑器容器矩形）与 `count`。
+            """
+            pid = resolve_profile_id(bridge, profile)
+            payload = {"selector": (selector or "").strip(), "limit": int(limit)}
+            try:
+                r = await bridge.request("blocks", payload, profile_id=pid, timeout=5.0)
+            except Exception as e:
+                return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
+                        "error": f"{type(e).__name__}: {e}",
+                        "hint": "先 F5 刷新目标页（服务重启后 content script 不会自动重连）"}
+            r.pop("id", None)
+            if r.get("ok"):
+                from ._geom import viewport_to_screen
+                for b in r.get("blocks") or []:
+                    try:
+                        b["screen"] = viewport_to_screen(b.get("box") or {}, {})
+                    except Exception:
+                        b["screen"] = None
+            r["resolved_profile"] = pid
+            return r
+
+        @mcp.tool
+        async def human_dom_caret(selector: str = "", index: int = 0, mode: str = "end",
+                                  profile: str = "") -> dict:
+            """把光标放到编辑器内**第 N 个块**的开头/结尾（DOM selection，无需 CDP）。
+
+            用途：按位置插图/继续输入。典型流程：
+            `human_dom_blocks()` 看 index → `human_dom_caret(index=N, mode="end")` →
+            再点编辑器工具栏的插图按钮（插入位置跟随当前 selection，不再落到全文末尾）。
+
+            `mode`: `end`(默认) / `start`。返回 `caret_box`（视口）与 `text`（该块前 80 字），
+            便于调用方确认"光标落在哪个块"。
+            越界报 `index_out_of_range`（带 `count`，先用 `human_dom_blocks` 查）。
+            """
+            pid = resolve_profile_id(bridge, profile)
+            payload = {"selector": (selector or "").strip(), "index": int(index),
+                       "mode": mode if mode in ("start", "end") else "end"}
+            try:
+                r = await bridge.request("caret", payload, profile_id=pid, timeout=5.0)
+            except Exception as e:
+                return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
+                        "error": f"{type(e).__name__}: {e}"}
+            r.pop("id", None)
+            r["resolved_profile"] = pid
+            return r
+
+        @mcp.tool
+        async def human_dom_select_block(selector: str = "", index: int = 0,
+                                         profile: str = "") -> dict:
+            """选中编辑器内**第 N 个块**（含图片块），用于随后删除/替换。
+
+            **为什么需要**：ProseMirror 里点图片不一定选中图片节点（不是 <img> 被聚焦），
+            Delete/Backspace 都可能无效。先用本工具把 selection 精确覆盖该块，
+            再发一次**真实按键**（`press_key('delete')`）即可删除。
+
+            返回 `selected_text` / `box`，并附 `hint` 说明下一步。
+            """
+            pid = resolve_profile_id(bridge, profile)
+            payload = {"selector": (selector or "").strip(), "index": int(index)}
+            try:
+                r = await bridge.request("select_block", payload, profile_id=pid, timeout=5.0)
+            except Exception as e:
+                return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
+                        "error": f"{type(e).__name__}: {e}"}
+            r.pop("id", None)
             r["resolved_profile"] = pid
             return r
 
@@ -609,4 +694,5 @@ class HumanDomCapability(CapabilityModule):
 
         return ["human_dom_locate", "human_dom_tap", "human_dom_fill", "human_dom_status",
                 "human_dom_focused", "human_dom_read", "human_dom_set_file",
-                "human_dom_scroll_into_view", "human_dom_read_images"]
+                "human_dom_scroll_into_view", "human_dom_read_images",
+                "human_dom_blocks", "human_dom_caret", "human_dom_select_block"]
