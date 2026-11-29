@@ -282,8 +282,10 @@ class HumanDomCapability(CapabilityModule):
         "拿不到(canvas/自定义按钮如发布)落 vision_locate。"
     )
 
-    def __init__(self, bridge, tap_fn, fill_fn, bridge_port=8779):
+    def __init__(self, bridge, tap_fn, fill_fn, bridge_port=8779, move_fn=None):
         self._bridge = bridge; self._tap = tap_fn; self._fill = fill_fn
+        #: OS 级移动鼠标（hover-first 用：有些按钮只在真实 hover 时才渲染进交互池）
+        self._move = move_fn
         self._bridge_port = bridge_port
         self.description = "只读 DOM 拿元素屏幕坐标(扩展 content script), 操作仍走 OS 级 tap/fill; 未命中落 vision_locate。"
 
@@ -305,17 +307,50 @@ class HumanDomCapability(CapabilityModule):
             )
         return True, ""
 
+    async def _hover_at(self, pid, query, css=""):
+        """把**真实鼠标**移到文本命中处（trigger hover），返回移动结果或 None。
+
+        为什么需要：CSS `:hover` 只对真实指针生效，`dispatchEvent(mouseover)` 不会让
+        "hover 才渲染"的按钮出现（真机：公众号封面「替换」）。用 scroll_into_view 的
+        **全元素文本匹配**拿坐标，再用 OS 移动鼠标，最后重跑 locate。
+        """
+        if self._move is None:
+            return None
+        try:
+            r = await self._bridge.request("scroll_into_view",
+                                           {"selector": css or "", "query": query or "",
+                                            "block": "center"},
+                                           profile_id=pid, timeout=5.0)
+        except Exception:
+            return None
+        r.pop("id", None)
+        screen = ((r.get("value") or {}).get("screen") or {}) if isinstance(r.get("value"), dict) else {}
+        center = screen.get("center") or []
+        if len(center) != 2:
+            return None
+        x, y = int(round(float(center[0]))), int(round(float(center[1])))
+        try:
+            self._move(x, y)
+        except Exception:
+            return None
+        return {"moved_to": [x, y], "matched": (query or css), "tag": r.get("tag")}
+
     def register(self, mcp) -> list[str]:
         bridge, tap, fill = self._bridge, self._tap, self._fill
 
         @mcp.tool
-        async def human_dom_locate(query: str = "", css: str = "", max_results: int = 10, profile: str = "") -> dict:
+        async def human_dom_locate(query: str = "", css: str = "", max_results: int = 10,
+                                   hover_first: bool = False, profile: str = "") -> dict:
             """只读 DOM 定位: 按文字/aria-label/placeholder(或 css)找元素, 返回屏幕坐标候选。
 
             query 可省略（2026-11-28）：**只给 css 也能用** —— 返回该选择器命中的候选（含 text），
             这是"无 CDP 时读任意选择器文本"的最便宜路径。query 与 css 都为空 → `bad_request`。
             省略 profile 时解析到当前活跃 operator profile(非硬 default); 成功带 resolved_profile。
-            先 human_browser_open 并等页面 load。未命中/桥未连会建议改用 vision_locate。"""
+            先 human_browser_open 并等页面 load。未命中/桥未连会建议改用 vision_locate。
+
+            `hover_first=true`：第一次没命中时，用**真实鼠标**移到文本命中处触发 hover，再重试一次。
+            用于"只在 hover 后渲染"的按钮（真机：公众号封面「替换」，普通 locate 永远返回空）。
+            结果里 `hover_first_used` 会告诉你是否用了这条路径。"""
             query = (query or "").strip()
             css = (css or "").strip()
             if not query and not css:
@@ -323,6 +358,19 @@ class HumanDomCapability(CapabilityModule):
                         "error": "query 与 css 至少给一个（两者都空会退化成'列出所有交互元素'，语义不明确）"}
             pid = resolve_profile_id(bridge, profile)
             r = await resolve_locate(bridge, query, css=css or None, max_results=max_results, profile_id=pid)
+            if hover_first and not r.get("candidates") and r.get("reason") in (None, "not_found"):
+                # hover-first：很多按钮（公众号封面「替换」）只在**真实 hover** 后才渲染进交互池。
+                # 只有第一次没命中时才做，且局限于"用文本找到的那个容器"，避免全局 hover 副作用。
+                moved = await self._hover_at(pid, query, css)
+                if moved:
+                    await asyncio.sleep(0.45)         # 给页面渲染 hover 态
+                    r2 = await resolve_locate(bridge, query, css=css or None,
+                                              max_results=max_results, profile_id=pid)
+                    if r2.get("candidates"):
+                        r2["hover_first_used"] = moved
+                        r2["resolved_profile"] = pid
+                        return r2
+                    r["hover_first_used"] = moved
             r["resolved_profile"] = pid   # 成功/未命中/no_tab 都带, 与 tap/fill 统一可观测(catch 静默误解析)
             return r
 

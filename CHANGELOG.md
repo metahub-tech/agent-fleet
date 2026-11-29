@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`human_dom_activate_tab` 支持 `pick` / `tab_id`（同一 URL 多标签）；新 op 全部映射 `ext_outdated`**：真机遇到同一草稿开了 3 个标签、URL 只差 `timestamp` ⇒ `ambiguous` 时可直接 `pick=<候选索引>` 或 `tab_id=<候选 id>`（后台 `chrome.tabs.update` 直选）。另修"新 op 超时看不出是扩展过旧"：`blocks`/`caret`/`select_block`/`activate_url`/`overlays`/`dismiss_overlay` 以及 `read(mode=html|attrs)` 的失败路径全部先判 `ext_outdated`，版本不足时报 `{reason:"ext_outdated", required_ext_version, ext_version, hint}` 而不是 `TimeoutError`。
 
+- **`human_dom_locate(hover_first=true)`：只在未命中时用真实鼠标触发 hover 再重试**：公众号封面「替换」只在 hover 后渲染进交互池，普通 `locate` 永远返回空。现在 `hover_first=true` 会用 `scroll_into_view` 的**全元素文本匹配**拿到坐标（不是合成事件——CSS `:hover` 只认真实指针），`moveTo` 后等 450ms 重跑 locate；结果里 `hover_first_used` 标明是否走了这条路径。OS 移动能力通过 `move_fn` 注入（win/mac 均接）。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

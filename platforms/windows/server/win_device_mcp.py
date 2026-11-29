@@ -1468,6 +1468,11 @@ def _os_tap(x: int, y: int) -> None:
     pyautogui.click(x=x, y=y)
 
 
+def _os_move(x: int, y: int) -> None:
+    """把真实鼠标移到坐标（hover-first 用：CSS :hover 只认真实指针）。"""
+    pyautogui.moveTo(x, y)
+
+
 def _os_fill(s: str) -> None:
     """聚焦后填充: 全选 + 剪贴板粘贴(支持中文, 覆盖原内容)。win 用 Ctrl(非 Cmd)。"""
     pyautogui.hotkey("ctrl", "a")
@@ -1650,7 +1655,7 @@ _cap_registry.add(CoreCapability(skill="using-win"))
 _cap_registry.add(AgentBrowserCapability())
 _cap_registry.add(HumanBrowserCapability(bridge_port=_bridge_port, maximize_fn=foreground_chrome_window_for_udd, bridge=_dom_bridge))  # auto-bake human_dom 副本 + 起窗后 Win32 置前(activate 二态: 激活/非激活最大化)
 _cap_registry.add(VisionCapability(capture_fn=_capture_in_tap_space, tap_fn=_os_tap))
-_cap_registry.add(HumanDomCapability(_dom_bridge, tap_fn=_os_tap, fill_fn=_os_fill, bridge_port=_bridge_port))
+_cap_registry.add(HumanDomCapability(_dom_bridge, tap_fn=_os_tap, fill_fn=_os_fill, bridge_port=_bridge_port, move_fn=_os_move))
 _cap_registry.add(DevtoolsCapability())  # CDP 直连原语（opt-in：需在 [capabilities].enabled 里加 devtools）
 _cap_registry.setup(mcp, _enabled_caps)
 

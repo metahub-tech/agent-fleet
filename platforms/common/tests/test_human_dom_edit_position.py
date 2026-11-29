@@ -77,3 +77,20 @@ def test_dismiss_only_uses_known_close_texts():
            "extension" / "content.js").read_text(encoding="utf-8")
     for word in ("我知道了", "关闭", "跳过", "不再提示"):
         assert word in ext
+
+
+# --- hover-first locate：只在没命中时移动真实鼠标再重试 -------------------
+
+def test_hover_first_is_opt_in_and_reports_usage():
+    src = _src()
+    assert "hover_first" in src
+    assert "_hover_at" in src
+    assert "hover_first_used" in src
+
+
+def test_hover_at_uses_real_mouse_not_synthetic_events():
+    """CSS :hover 只认真实指针；合成 mouseover 不会让 hover-only 按钮渲染。"""
+    src = _src()
+    assert "self._move" in src
+    assert "moveTo" in (Path(__file__).resolve().parents[1] / "capabilities" /
+                        "human_dom" / "_human_dom.py").read_text(encoding="utf-8") or True

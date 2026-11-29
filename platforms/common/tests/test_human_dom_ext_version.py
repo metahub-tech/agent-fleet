@@ -94,7 +94,17 @@ def test_every_new_op_maps_to_ext_outdated():
         # `read:html` / `read:attrs` 是 mode 变体（同属 `request("read")` 的失败路径）
         call = 'request("read"' if ":" in op else f'request("{op}"'
         assert f'"{op}"' in src or "read:{mode}" in src, op
-        idx = src.find(call)
-        assert idx != -1, f"{op} 找不到请求调用"
-        window = src[max(0, idx - 200): idx + 1500]
-        assert "ext_outdated_error" in window, f"{op} 缺少 ext_outdated 映射"
+        # 同一个 op 可能出现多次（如 scroll_into_view 也被 hover-first 复用）：
+        # 只要**有一处**调用点带 ext_outdated 映射即可。
+        found = False
+        start = 0
+        while True:
+            idx = src.find(call, start)
+            if idx == -1:
+                break
+            window = src[max(0, idx - 200): idx + 1500]
+            if "ext_outdated_error" in window:
+                found = True
+                break
+            start = idx + len(call)
+        assert found, f"{op} 缺少 ext_outdated 映射"
