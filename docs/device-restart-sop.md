@@ -139,9 +139,11 @@ echo "GATE: GREEN"
 - 地址：`http://test-win11:8770/?token=<token>`（token 在设备 `~/.fleet/dashboard-token.txt`）
 - 只读接口：`GET /api/status?token=…`（任务状态 / 监听 pid / `/health` / git HEAD / 审计尾行 / 面板 uptime）
 - 操作接口：`POST /api/action?token=…&name=start|stop|restart`（`stop` 需 `&confirm=yes`）
-- 程序：仓库 `scripts/service_dashboard.py`；设备运行副本在 `~/.fleet/service_dashboard.py`
-  （**故意不放进 repo**：设备仓 untracked 文件会让审计 `dirty` 变真）
+- 程序：仓库 `scripts/service_dashboard.py`（设备直接跑 repo 内版本；2026-12-01 代理恢复后已切回）
 - 计划任务：`MCP-ServiceDashboard`，登录自启、`RunLevel=Highest`、无执行时限、失败重启 3 次
+- **必须用 `pythonw.exe`（无控制台）+ `--log-file`**：真机 `LastTaskResult=0xC000013A`
+  （STATUS_CONTROL_C_EXIT）说明交互式会话里控制台关闭会把 `python.exe` 杀掉，面板"自己消失"；
+  日志在 `~/.fleet/dashboard.log`
 
 判据纪律（血泪）：
 
