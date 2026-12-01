@@ -263,6 +263,19 @@ current_app() → 确认是 chrome.exe（或目标应用）
 ⇒ **找不到交互元素时先用 `scroll_into_view(query=…)` 定位文本节点**，拿到坐标再 tap；
 若它也没命中，再退到 `vision_locate`。
 
+### 下拉/浮层：先 hover 触发，再 locate（2026-12-01 真机）
+
+`locate` 的池只含交互元素、且**过滤 0×0**；"hover 后才渲染"的菜单项既不在池里、也可能尺寸为 0
+（真机：公众号「内容管理」hover 后出现的「原创」）。
+
+```
+human_dom_hover(query="内容管理")     # 真实鼠标移过去，触发浮层
+（等 0.3–0.5s）
+human_dom_locate("原创")              # 此时才在池里
+```
+
+`locate(hover_first=true)` 只对"hover **同名**文本才出现"有效；"先 hover A 才出现 B"必须用 `human_dom_hover`。
+
 ## 服务重启后的第一件事：刷新目标页（真机）
 
 `connected=true` 只代表**扩展↔桥**通了；已打开的标签页里 content script **不会自动重连**，
