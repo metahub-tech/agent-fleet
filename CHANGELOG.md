@@ -91,6 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **设备 git 恢复后：仓库对齐 `8726a6c`，面板改回跑 repo 内脚本**（不再用 `~/.fleet/` 副本）。代理 `127.0.0.1:7897` 已恢复，`git pull` 正常、`git status` 干净；MCP 重启后 `build=8726a6c`、102 工具、六件验证全绿；面板 `MCP-ServiceDashboard` 以 `pythonw` 运行、`/api/status` 正常返回（`task Running / pid 16280 / health true / build 8726a6c`）。
 
+- **`read` 未命中区分 `page_navigating`；超时区分 `tab_busy`；并修正 `OP_MIN_EXT` 跟错版本的设计缺陷**：① 元素找不到时，若 `readyState≠complete` 或 body 为空 ⇒ `page_navigating`（附 readyState/page_url/body_len，动作=等 1–2s 重试），否则 `not_found`（动作=改选择器）；② 请求超时且桥上仍有该 profile 的 client ⇒ `tab_busy`（重试），无 client ⇒ `no_tab_for_profile`（F5）；③ `OP_MIN_EXT` 改为**引入时的版本字面量**（3/5/6/7），不再跟随 `EXT_VERSION` —— 否则每次升版本，旧客户端调用早已存在的 op 会被误报 `ext_outdated`。扩展版本 7→8。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

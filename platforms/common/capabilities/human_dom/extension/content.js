@@ -509,7 +509,7 @@ function probeAt(m){
 }
 // 扩展协议版本：服务端按它判断"客户端是否支持某个 op"（工具存在 ≠ 能力可用）。
 // 每当新增/改动 op，**必须 +1**，并同步 human_dom 侧 REQUIRED_EXT_VERSION。
-const EXT_VERSION = 7;   // 7: overlays/dismiss_overlay（遮挡弹层）
+const EXT_VERSION = 8;   // 8: read 未命中区分 page_navigating（页面导航中）
 
 let ws = null;
 function connect(){

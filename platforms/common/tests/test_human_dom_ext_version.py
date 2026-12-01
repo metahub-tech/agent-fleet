@@ -22,7 +22,8 @@ class _Bridge:
 def test_outdated_when_client_older_than_required():
     err = _human_dom.ext_outdated_error(_Bridge(2), "p", "scroll_into_view")
     assert err and err["reason"] == "ext_outdated"
-    assert err["required_ext_version"] == _human_dom.EXT_VERSION
+    # 报的是"该 op 引入时的版本"，不是当前 EXT_VERSION
+    assert err["required_ext_version"] == _human_dom.OP_MIN_EXT["scroll_into_view"]
     assert err["ext_version"] == 2
     assert "重烤" in err["hint"]
 
@@ -108,3 +109,20 @@ def test_every_new_op_maps_to_ext_outdated():
                 break
             start = idx + len(call)
         assert found, f"{op} 缺少 ext_outdated 映射"
+
+
+def test_per_op_minimum_does_not_follow_current_version():
+    """升级 EXT_VERSION 不能让"已有 op"对旧客户端报过旧（真机 2026-12-01 的设计缺陷）。
+
+    `OP_MIN_EXT` 必须写"引入时的版本"，而不是跟随当前 `EXT_VERSION`：
+    否则每次升版本，v(n-1) 客户端调用**早已存在**的 scroll_into_view 也会得到 ext_outdated。
+    """
+    from capabilities.human_dom import _human_dom
+    assert _human_dom.OP_MIN_EXT["scroll_into_view"] < _human_dom.EXT_VERSION or \
+           _human_dom.OP_MIN_EXT["scroll_into_view"] == 3
+    # v7 客户端 + 当前服务端（8）：scroll(3)/overlays(7) 都不该报过旧
+    b = _Bridge(7)
+    assert _human_dom.ext_outdated_error(b, "p", "scroll_into_view") is None
+    assert _human_dom.ext_outdated_error(b, "p", "overlays") is None
+    # 但 ext_ok 仍应显示"落后"（这是 ext_ok 的职责）
+    assert _human_dom.EXT_VERSION == 8

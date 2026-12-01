@@ -214,20 +214,22 @@ def profile_state(installed: bool, connected: bool) -> str:
 
 
 #: 当前扩展协议版本；新增/改动 op 时 +1（与 extension/content.js 的 EXT_VERSION 同步）。
-EXT_VERSION = 7
+EXT_VERSION = 8
 
 #: 各 op 要求的最低扩展版本：服务端工具存在 ≠ 客户端支持该 op。
+#: op → 引入该 op 时的扩展版本。**必须写"引入时的版本"字面量，不能跟 `EXT_VERSION`**：
+#: 否则每次升 EXT_VERSION，所有旧客户端调**已有** op 都会被误报 ext_outdated（真机 2026-12-01 修）。
 OP_MIN_EXT = {
-    "scroll_into_view": EXT_VERSION,
-    "read_images": EXT_VERSION,
-    "read:html": EXT_VERSION,
-    "read:attrs": EXT_VERSION,
-    "blocks": EXT_VERSION,
-    "caret": EXT_VERSION,
-    "select_block": EXT_VERSION,
-    "activate_url": EXT_VERSION,
-    "overlays": EXT_VERSION,
-    "dismiss_overlay": EXT_VERSION,
+    "scroll_into_view": 3,
+    "read_images": 3,
+    "read:html": 3,
+    "read:attrs": 3,
+    "blocks": 5,
+    "caret": 5,
+    "select_block": 5,
+    "activate_url": 6,
+    "overlays": 7,
+    "dismiss_overlay": 7,
 }
 
 
