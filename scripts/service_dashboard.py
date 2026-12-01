@@ -25,6 +25,7 @@ import os
 import secrets
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -172,16 +173,69 @@ def run_action(name: str, task: str = TASK_NAME, timeout: float = 20.0) -> dict:
         return {"ok": False, "reason": "exec_failed", "error": f"{type(e).__name__}: {e}"}
 
 
-def status_payload() -> dict:
-    return {
+_CACHE: dict[str, tuple[float, object]] = {}
+
+
+def cached(key: str, ttl: float, fn):
+    """TTL 缓存：轮询页每 3s 拉一次，而 PowerShell/psutil/git 单次要 1–3s。
+
+    不缓存的话每次刷新都要串行跑 3–4 个子进程，接口能到 5–8s，页面看起来"时好时坏"
+    （轮询端 5s 超时就以为面板挂了）。缓存后状态最多滞后 ttl 秒，但页面稳定。
+    """
+    ts, val = _CACHE.get(key, (0.0, None))
+    if val is not None and (time.time() - ts) < ttl:
+        return val
+    val = fn()
+    _CACHE[key] = (time.time(), val)
+    return val
+
+
+_SNAPSHOT: dict = {}
+_SNAPSHOT_LOCK = threading.Lock()
+
+
+def refresh_snapshot(full: bool = True) -> dict:
+    """刷新状态快照（后台线程用）。`full=False` 时跳过最慢的计划任务查询。"""
+    snap = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "dashboard": {"pid": os.getpid(), "uptime_s": round(time.time() - START_TS, 1)},
-        "task": task_state(),
         "listen_pid": listening_pid(),
         "health": mcp_health(),
         "build": build_info(),
         "audit_tail": tail_audit(5),
     }
+    if full:
+        snap["task"] = task_state()
+    else:
+        with _SNAPSHOT_LOCK:
+            snap["task"] = _SNAPSHOT.get("task") or task_state()
+    with _SNAPSHOT_LOCK:
+        _SNAPSHOT.clear()
+        _SNAPSHOT.update(snap)
+    return snap
+
+
+def _refresh_loop(interval: float = 3.0) -> None:
+    """后台持续刷新：接口只读快照，避免"每次刷新串行跑 4 个子进程"造成 3–8s 毛刺。"""
+    n = 0
+    while True:
+        try:
+            refresh_snapshot(full=(n % 3 == 0))   # 计划任务每 ~9s 查一次（最慢）
+        except Exception:
+            pass
+        n += 1
+        time.sleep(interval)
+
+
+def status_payload() -> dict:
+    with _SNAPSHOT_LOCK:
+        snap = dict(_SNAPSHOT)
+    if not snap:
+        return refresh_snapshot()
+    snap["ts"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    snap["dashboard"] = {"pid": os.getpid(),
+                         "uptime_s": round(time.time() - START_TS, 1)}
+    return snap
 
 
 # ── HTTP ────────────────────────────────────────────────────────────────
@@ -343,6 +397,7 @@ def main(argv=None) -> int:
 
     Handler.token = token
     Handler.host_label = os.environ.get("COMPUTERNAME", "device")
+    threading.Thread(target=_refresh_loop, name="snapshot", daemon=True).start()
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"[dash] listening on http://{args.host}:{args.port}/  token_file={token_file}",
           file=sys.stderr)

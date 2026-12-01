@@ -64,3 +64,16 @@ def test_task_state_degrades_when_powershell_missing(monkeypatch):
     monkeypatch.setattr(sd, "_ps", lambda *a, **k: "")
     out = sd.task_state("Nope")
     assert out == {"state": "unknown", "available": False}
+
+
+def test_cache_reuses_within_ttl_and_refreshes_after():
+    calls = []
+    def fn():
+        calls.append(1)
+        return len(calls)
+    sd._CACHE.clear()
+    assert sd.cached("k", 60, fn) == 1
+    assert sd.cached("k", 60, fn) == 1          # TTL 内复用
+    assert len(calls) == 1
+    sd._CACHE["k"] = (0.0, 1)                    # 模拟过期
+    assert sd.cached("k", 60, fn) == 2

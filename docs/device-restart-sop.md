@@ -129,3 +129,26 @@ echo "GATE: GREEN"
 
 在 `docs/tool-audit.md` 的「部署记录」追加一行：时间 / 锚点 HEAD / 重启前 pid / 重启后 pid /
 验证结果 / 执行人（agent 或人）。**没有记录等于没做**——下次出事无从追溯。
+
+
+## 服务监测面板（MCP-ServiceDashboard，2026-12-01 上线）
+
+用途：**不依赖被监测的 MCP 服务**查看/控制设备服务状态。它自己是独立进程、独立计划任务，
+所以 MCP 挂掉时它仍然可用 —— 这正是"救援"场景需要的能力。
+
+- 地址：`http://test-win11:8770/?token=<token>`（token 在设备 `~/.fleet/dashboard-token.txt`）
+- 只读接口：`GET /api/status?token=…`（任务状态 / 监听 pid / `/health` / git HEAD / 审计尾行 / 面板 uptime）
+- 操作接口：`POST /api/action?token=…&name=start|stop|restart`（`stop` 需 `&confirm=yes`）
+- 程序：仓库 `scripts/service_dashboard.py`；设备运行副本在 `~/.fleet/service_dashboard.py`
+  （**故意不放进 repo**：设备仓 untracked 文件会让审计 `dirty` 变真）
+- 计划任务：`MCP-ServiceDashboard`，登录自启、`RunLevel=Highest`、无执行时限、失败重启 3 次
+
+判据纪律（血泪）：
+
+1. **"任务状态 Running" ≠ "服务在跑"** —— 必须看 `listen_pid` 是否存在；真机见过任务 Running 但端口未监听。
+2. **冷启动 45s–195s 都出现过**；重启后先等 3 分钟再判定失败，期间面板会给到实时状态。
+3. **`Start-Process -ArgumentList` 拼数组会吞引号**：第一版 detach 执行返回 `ok:true` 但命令根本没跑
+   （pid 不变）。动作改为**同步** `subprocess.run(powershell -Command …)`，返回 `returncode/stdout/stderr`。
+4. 面板状态由**后台线程每 3s 刷新快照**，接口只读快照；否则每次刷新串行跑 4 个子进程会出现 3–8s 毛刺
+   （轮询端 5s 超时会误判"面板挂了"）。
+
