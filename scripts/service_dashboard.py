@@ -146,11 +146,12 @@ def build_info(repo: str | None = None) -> dict:
     return {"head": head}
 
 
-def run_action(name: str, task: str = TASK_NAME) -> dict:
-    """detached 执行 start/stop/restart；立即返回（不等任务起完）。
+def run_action(name: str, task: str = TASK_NAME, timeout: float = 20.0) -> dict:
+    """同步执行 start/stop/restart，返回命令结果（面板与 MCP 是**不同进程/不同任务**）。
 
-    为什么必须 detached：调用方（面板）自己可能在 MCP 的同一台机器上；同步等待会让
-    这是一次"自杀式"调用，HTTP 响应发不出去。用 Start-Process 起独立 powershell。
+    为什么不用 `Start-Process` 再 detach：真机验证过——`-ArgumentList` 拼数组时引号会被吞，
+    命令根本没执行，但接口仍返回 ok（假绿）。面板是独立计划任务，直接同步执行不会伤到自己；
+    restart 的 "停 2 秒再启" 最多让这次 HTTP 请求慢几秒。
     """
     name = (name or "").lower()
     if name == "start":
@@ -160,15 +161,15 @@ def run_action(name: str, task: str = TASK_NAME) -> dict:
     else:  # restart
         body = (f'Stop-ScheduledTask -TaskName "{task}"; Start-Sleep 2; '
                 f'Start-ScheduledTask -TaskName "{task}"')
-    ps = (f"Start-Process powershell -WindowStyle Hidden -ArgumentList "
-          f"'-NoProfile','-Command',@'\n{body}\n'@")
     try:
-        subprocess.Popen(["powershell", "-NoProfile", "-Command", ps],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
-        return {"ok": True, "requested": name, "detached": True}
+        p = subprocess.run(["powershell", "-NoProfile", "-Command", body],
+                           capture_output=True, text=True, timeout=timeout)
+        ok = p.returncode == 0
+        return {"ok": ok, "requested": name, "returncode": p.returncode,
+                "stdout": (p.stdout or "").strip()[:500],
+                "stderr": (p.stderr or "").strip()[:500]}
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "reason": "spawn_failed", "error": f"{type(e).__name__}: {e}"}
+        return {"ok": False, "reason": "exec_failed", "error": f"{type(e).__name__}: {e}"}
 
 
 def status_payload() -> dict:
