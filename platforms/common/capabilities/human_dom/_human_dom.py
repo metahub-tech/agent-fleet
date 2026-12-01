@@ -352,10 +352,23 @@ class HumanDomCapability(CapabilityModule):
             return {"failed": True, "reason": r.get("reason", "not_found"),
                     "near_misses": r.get("near_misses") or [],
                     "body_len": r.get("body_len"), "readyState": r.get("readyState")}
-        screen = ((r.get("value") or {}).get("screen") or {}) if isinstance(r.get("value"), dict) else {}
+        # ⚠️ 扩展只回**视口**矩形的 `value`；换算到屏幕坐标系是在工具层做的。
+        # 真机 bug（2026-12-01）：这里曾直接读 `value.screen`（扩展根本不产这个字段）⇒ center 恒空
+        # ⇒ `hover` 对任何元素都报 not_found，而同一 query 的 `scroll_into_view` 却正常。
+        from ._geom import viewport_to_screen
+        value = r.get("value") if isinstance(r.get("value"), dict) else {}
+        screen = value.get("screen") or {}
+        if not screen.get("center"):
+            try:
+                screen = viewport_to_screen(value, r.get("geom") or {})
+            except Exception:
+                screen = {}
         center = screen.get("center") or []
         if len(center) != 2:
-            return None
+            return {"failed": True, "reason": "zero_box",
+                    "near_misses": [], "body_len": r.get("body_len"),
+                    "readyState": r.get("readyState"), "value": value,
+                    "hint": "元素命中但矩形为 0×0（不可见/被折叠），无法 hover"}
         x, y = int(round(float(center[0]))), int(round(float(center[1])))
         try:
             self._move(x, y)

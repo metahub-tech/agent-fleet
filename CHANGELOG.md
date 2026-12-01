@@ -97,6 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`hover`/`scroll_into_view` 未命中时返回 `near_misses` 近邻候选**：真机 `hover("内容管理")` 返回 `not_found`，实际侧栏文案是「内容与互动」——只报 not_found 会让人误判成"元素不在池里"。现在按 query 前 2 字做包含匹配，返回可见元素 `{text,tag,box}`（面积小的优先），配合 `page_navigating`/`not_found` 可区分"文案不一致 / 页面未就绪 / 元素真不存在"三种情况。扩展版本 8→9。
 
+- **修 `human_dom_hover` 恒报 not_found（同一 query 下 scroll_into_view 却命中）**：扩展返回的是**视口**矩形，换算到屏幕坐标在工具层做；而 `_hover_at` 直接读 `value.screen`（扩展不产该字段）⇒ center 恒空 ⇒ 任何元素都 not_found，且 `readyState/body_len/near_misses` 全为 null（走的不是失败分支）。改为与 `scroll_into_view` 相同的 `viewport_to_screen` 换算，并在"命中但 0×0"时返回 `zero_box` + 诊断。**这类"两个工具同 query 不一致"的 bug，用一条对照用例钉住了**。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
