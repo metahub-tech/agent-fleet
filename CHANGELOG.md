@@ -81,6 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`human_dom_locate(hover_first=true)`：只在未命中时用真实鼠标触发 hover 再重试**：公众号封面「替换」只在 hover 后渲染进交互池，普通 `locate` 永远返回空。现在 `hover_first=true` 会用 `scroll_into_view` 的**全元素文本匹配**拿到坐标（不是合成事件——CSS `:hover` 只认真实指针），`moveTo` 后等 450ms 重跑 locate；结果里 `hover_first_used` 标明是否走了这条路径。OS 移动能力通过 `move_fn` 注入（win/mac 均接）。
 
+- **新增设备服务监测面板 `scripts/service_dashboard.py`（独立进程 + 独立计划任务）**：`GET /` 看板（3s 自刷）、`GET /api/status` 只读状态（计划任务状态 / 监听 pid / `/health` / git 短 HEAD / 审计尾行 / 面板自身 uptime）、`POST /api/action` 执行 **start / stop / restart**（detached，立即返回，避免"面板自杀式重启"）。局域网访问需 `token`（自动生成于 `~/.fleet/dashboard-token.txt`，常量时间比较）；`stop` 需 `&confirm=yes`；只执行固定任务命令、动作名白名单。探活失败一律降级不崩。测试 8 条（token/白名单/confirm/审计尾行/探活降级）。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
