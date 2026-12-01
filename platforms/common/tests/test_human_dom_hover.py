@@ -50,3 +50,20 @@ def test_hover_reports_page_state_on_miss():
                                         fill_fn=lambda s: None, move_fn=lambda x, y: None)
     out = asyncio.run(cap._hover_at("p", "x"))
     assert out["failed"] and out["readyState"] == "loading" and out["body_len"] == 0
+
+
+def test_hover_waits_for_overlay_to_render():
+    """hover 后必须等待浮层渲染（真机：等 1s 不够、2s 才稳定命中「原创」）。"""
+    calls = []
+
+    class _B(_Bridge):
+        async def request(self, op, payload, profile_id="default", timeout=5.0, tab_url_contains=None):
+            return {"ok": True,
+                    "value": {"left": 10, "top": 20, "width": 100, "height": 30},
+                    "geom": {"screenX": 0, "screenY": 0, "outerH": 900, "innerH": 830},
+                    "tag": "span"}
+
+    cap = _human_dom.HumanDomCapability(_B(), tap_fn=lambda x, y: None,
+                                       fill_fn=lambda s: None, move_fn=lambda x, y: calls.append((x, y)))
+    out = asyncio.run(cap._hover_at("p", "内容管理"))
+    assert out.get("moved_to") == [60, 105]

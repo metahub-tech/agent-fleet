@@ -569,7 +569,8 @@ class HumanDomCapability(CapabilityModule):
             return r
 
         @mcp.tool
-        async def human_dom_hover(query: str = "", selector: str = "", profile: str = "") -> dict:
+        async def human_dom_hover(query: str = "", selector: str = "",
+                                  settle_s: float = 1.5, profile: str = "") -> dict:
             """把**真实鼠标**移到文本/选择器命中处（触发 hover 态），返回落点。
 
             **为什么单独做一个工具**：`locate` 的搜索池只含交互元素、且过滤 0×0 元素，
@@ -577,7 +578,13 @@ class HumanDomCapability(CapabilityModule):
             而 `locate(hover_first=true)` 只能 hover"同名文本"，对"先 hover A 才出现 B"无效。
             ⇒ 正确用法是两步：`human_dom_hover(query="内容管理")` → 等页面渲染 → `human_dom_locate("原创")`。
 
-            返回 `{ok, moved_to:[x,y], matched, tag}`；找不到 hover 目标时 `not_found`。
+            `settle_s`：移动后**等待浮层渲染**的秒数（默认 1.5s）。真机实测（2026-12-01）：
+            公众号「内容管理」hover 后，
+              · 等 1s 时 `locate("原创")` 仍只有正文标题（浮层没渲染完）⇒ 会被误判成"hover 没用"；
+              · 等 2s 稳定命中。
+            所以这个等待**是链路的一部分**，不要省；返回里会带 `settled_s` 说明实际等了多久。
+
+            返回 `{ok, moved_to:[x,y], matched, tag, settled_s}`；找不到 hover 目标时 `not_found`。
             """
             pid = resolve_profile_id(bridge, profile)
             q = (query or "").strip()
@@ -597,8 +604,12 @@ class HumanDomCapability(CapabilityModule):
             if not moved:
                 return {"ok": False, "reason": "not_found", "resolved_profile": pid,
                         "hint": "hover 目标没找到（query 走全元素文本匹配；也可改用 selector）"}
-            moved.update({"ok": True, "resolved_profile": pid,
-                          "hint": "已移动真实鼠标；等 0.3–0.5s 让浮层渲染后再 locate 目标"})
+            wait_s = max(0.0, min(5.0, float(settle_s)))
+            if wait_s:
+                await asyncio.sleep(wait_s)
+            moved.update({"ok": True, "settled_s": round(wait_s, 2), "resolved_profile": pid,
+                          "hint": ("已移动真实鼠标并等待浮层渲染；现在直接 locate 子项即可。"
+                                   "若仍只有正文命中，把 settle_s 调到 2–2.5 再试")})
             return moved
 
         @mcp.tool

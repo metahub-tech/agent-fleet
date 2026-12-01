@@ -269,10 +269,13 @@ current_app() → 确认是 chrome.exe（或目标应用）
 （真机：公众号「内容管理」hover 后出现的「原创」）。
 
 ```
-human_dom_hover(query="内容管理")     # 真实鼠标移过去，触发浮层
-（等 0.3–0.5s）
+human_dom_hover(query="内容管理")     # 真实鼠标移过去；工具内已 sleep settle_s（默认 1.5s）
 human_dom_locate("原创")              # 此时才在池里
 ```
+
+⚠️ **等待是链路的一部分**（真机 2026-12-01）：hover 后等 1s 时 `locate` 仍只有正文标题命中，
+等 **2s** 才稳定命中「原创」。默认 `settle_s=1.5`，若还不行就传 `settle_s=2.5`——
+不要以为"hover 没生效"（第一次就是这样误判的）。
 
 `locate(hover_first=true)` 只对"hover **同名**文本才出现"有效；"先 hover A 才出现 B"必须用 `human_dom_hover`。
 
