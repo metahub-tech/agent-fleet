@@ -87,6 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **监测面板：状态查询改为后台快照刷新**：轮询页每 3s 拉一次，而 task/pid/health/build 串行查询要 3–8s（轮询端 5s 超时会误报"面板挂了"）。改为后台线程每 3s 刷新快照（计划任务每 ~9s 查一次），接口只读内存快照 ⇒ 实测稳定 **~0.5s**（原首包 5.5s、后续偶发 3.1s）。另在 `docs/device-restart-sop.md` 记录面板用法与四条判据（Running≠在跑、冷启动 45–195s、`Start-Process` 吞引号、快照刷新）。
 
+- **监测面板改用 `pythonw.exe` 无控制台运行 + `--log-file`**：真机发现任务 `LastTaskResult=0xC000013A`（STATUS_CONTROL_C_EXIT）——交互式会话里控制台被关闭/给到 CTRL_CLOSE 事件时，`python.exe` 会直接退出，面板随后"自己消失"。改用 `pythonw.exe`（无控制台）+ stderr 重定向到 `~/.fleet/dashboard.log`，任务仍 `Running`、端口正常监听。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

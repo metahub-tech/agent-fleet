@@ -387,7 +387,17 @@ def main(argv=None) -> int:
     ap.add_argument("--token-file", default=os.environ.get(
         "FLEET_DASH_TOKEN_FILE", "~/.fleet/dashboard-token.txt"))
     ap.add_argument("--print-token", action="store_true", help="打印 token 后退出")
+    ap.add_argument("--log-file", default=os.environ.get("FLEET_DASH_LOG", ""),
+                    help="把 stderr 重定向到该文件（用 pythonw 无控制台运行时需要）")
     args = ap.parse_args(argv)
+
+    if args.log_file:
+        try:
+            lf = open(os.path.expanduser(args.log_file), "a", encoding="utf-8", buffering=1)
+            sys.stderr = lf
+            sys.stdout = lf
+        except Exception:
+            pass
 
     token_file = Path(os.path.expanduser(args.token_file))
     token = load_or_create_token(token_file)
