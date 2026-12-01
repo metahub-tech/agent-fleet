@@ -127,6 +127,26 @@
 3. **同一个 `ok:true` 在两个位置含义是否相同？** 用独立读数（`read`/`count`）复核，不靠 `ok`。
 4. **是"页面没就绪"还是"元素真没有"？** 看 `page_navigating` / `tabs_connected` / `near_misses`。
 
+## B.2 不可逆删除前的「三步存档」（硬纪律）
+
+**触发条件**：任何"删除/重发/覆盖"类不可逆动作（公众号删除重发、CSDN/知乎删除重建、覆盖已发布稿）。
+
+真机理由（operator 2026-12-01）：删除恰恰发生在"发现封面/原创标识不对"的时候——**也就是最需要对照物的时候**；
+而源料（`materials/<platform>/`）恢复不出"编辑器里手工调过的排版"（如分段粘贴的边界）。
+
+三步（缺一不可，全部在**删除前**完成）：
+
+| # | 动作 | 存什么 | 为什么 |
+|---|---|---|---|
+| 1 | `human_dom_read(selector="<正文容器>", mode="html")` | **原文 HTML** | 保住图位、H2 层级、行内样式（innerText 会丢结构） |
+| 2 | `human_dom_read_images()` | 图床 URL + `natural`/`box` | 证明"当时封面是哪张、原始尺寸多少" |
+| 3 | `human_dom_read(selector="body", mode="text")` | 全文纯文本 | 重发后做 diff，确认没丢段落 |
+
+落地要求：
+- 存档目录 `tasks/<id>/build/archive-<timestamp>/`，文件命名体现来源（`published.html` / `images.json` / `body.txt`）；
+- 在 REPORT 里登记三件事：**删了什么、何时删、存档在哪**（否则事后无法证明"删的是哪一版"）；
+- 存档完成前**不得执行删除**；删除后如需回滚，只能靠这份存档重建。
+
 ## C. 红线与 human-confirm（按**后果类型**分四档）
 
 处理动作统一是"交人确认"（`team block --kind human_decision`）；分档是为了让执行者知道**为什么不能点**。
