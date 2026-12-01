@@ -551,6 +551,30 @@ class HumanDomCapability(CapabilityModule):
             return r
 
         @mcp.tool
+        async def human_dom_hover(query: str = "", selector: str = "", profile: str = "") -> dict:
+            """把**真实鼠标**移到文本/选择器命中处（触发 hover 态），返回落点。
+
+            **为什么单独做一个工具**：`locate` 的搜索池只含交互元素、且过滤 0×0 元素，
+            **hover 后才渲染的下拉菜单项根本不在池里**（真机：公众号「内容管理」hover 后的「原创」）。
+            而 `locate(hover_first=true)` 只能 hover"同名文本"，对"先 hover A 才出现 B"无效。
+            ⇒ 正确用法是两步：`human_dom_hover(query="内容管理")` → 等页面渲染 → `human_dom_locate("原创")`。
+
+            返回 `{ok, moved_to:[x,y], matched, tag}`；找不到 hover 目标时 `not_found`。
+            """
+            pid = resolve_profile_id(bridge, profile)
+            q = (query or "").strip()
+            sel = (selector or "").strip()
+            if not q and not sel:
+                return {"ok": False, "reason": "bad_request", "error": "query 与 selector 至少给一个"}
+            moved = await self._hover_at(pid, q, sel)
+            if not moved:
+                return {"ok": False, "reason": "not_found", "resolved_profile": pid,
+                        "hint": "hover 目标没找到（query 走全元素文本匹配；也可改用 selector）"}
+            moved.update({"ok": True, "resolved_profile": pid,
+                          "hint": "已移动真实鼠标；等 0.3–0.5s 让浮层渲染后再 locate 目标"})
+            return moved
+
+        @mcp.tool
         async def human_dom_overlays(tab: str = "", profile: str = "") -> dict:
             """检测**遮挡弹层**（功能引导/蒙层），返回其文本与可关闭按钮（只读）。
 
@@ -897,5 +921,5 @@ class HumanDomCapability(CapabilityModule):
                 "human_dom_focused", "human_dom_read", "human_dom_set_file",
                 "human_dom_scroll_into_view", "human_dom_read_images",
                 "human_dom_blocks", "human_dom_caret", "human_dom_select_block",
-                "human_dom_activate_tab", "human_dom_overlays",
+                "human_dom_activate_tab", "human_dom_hover", "human_dom_overlays",
                 "human_dom_dismiss_overlay"]

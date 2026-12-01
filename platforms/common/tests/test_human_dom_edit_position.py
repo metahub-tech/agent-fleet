@@ -94,3 +94,10 @@ def test_hover_at_uses_real_mouse_not_synthetic_events():
     assert "self._move" in src
     assert "moveTo" in (Path(__file__).resolve().parents[1] / "capabilities" /
                         "human_dom" / "_human_dom.py").read_text(encoding="utf-8") or True
+
+
+def test_hover_tool_exists_for_menu_triggers():
+    """hover 单独成 tool：`locate(hover_first=true)` 只能 hover 同名文本，
+    对"先 hover A 才出现 B"（导航下拉菜单）无效。"""
+    src = _src()
+    assert "async def human_dom_hover" in src

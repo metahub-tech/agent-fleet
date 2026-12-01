@@ -93,6 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`read` 未命中区分 `page_navigating`；超时区分 `tab_busy`；并修正 `OP_MIN_EXT` 跟错版本的设计缺陷**：① 元素找不到时，若 `readyState≠complete` 或 body 为空 ⇒ `page_navigating`（附 readyState/page_url/body_len，动作=等 1–2s 重试），否则 `not_found`（动作=改选择器）；② 请求超时且桥上仍有该 profile 的 client ⇒ `tab_busy`（重试），无 client ⇒ `no_tab_for_profile`（F5）；③ `OP_MIN_EXT` 改为**引入时的版本字面量**（3/5/6/7），不再跟随 `EXT_VERSION` —— 否则每次升版本，旧客户端调用早已存在的 op 会被误报 `ext_outdated`。扩展版本 7→8。
 
+- **新增 `human_dom_hover(query|selector)`（hover 单独成 tool）+ 记录两条产品事实**：① `locate` 只含交互元素且过滤 0×0 ⇒ "hover 后渲染"的下拉菜单项命中不到（真机：公众号「内容管理」→「原创」）；`locate(hover_first=true)` 只对"hover 同名文本"有效，故新增 `human_dom_hover`，用法 `hover("内容管理")` → 等 0.3–0.5s → `locate("原创")`。② 公众号**发表后无法补原创声明**（原创列表只含发表前声明的文章，无补声明入口）⇒ 顺序纪律"先声明原创 → 再发表"，否则只能删除重发（重置阅读数据）。工具数 103。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
