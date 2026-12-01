@@ -101,3 +101,13 @@ def test_hover_tool_exists_for_menu_triggers():
     对"先 hover A 才出现 B"（导航下拉菜单）无效。"""
     src = _src()
     assert "async def human_dom_hover" in src
+
+
+def test_scroll_into_view_returns_near_misses_on_miss():
+    """找不到时给近邻候选：能区分"文案不一致"与"元素不存在"（真机：内容管理 vs 内容与互动）。"""
+    ext = (Path(__file__).resolve().parents[1] / "capabilities" / "human_dom" /
+           "extension" / "content.js").read_text(encoding="utf-8")
+    assert "_nearMisses" in ext
+    assert "near_misses" in ext
+    src = _src()
+    assert "near_misses" in src

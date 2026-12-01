@@ -95,6 +95,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **新增 `human_dom_hover(query|selector)`（hover 单独成 tool）+ 记录两条产品事实**：① `locate` 只含交互元素且过滤 0×0 ⇒ "hover 后渲染"的下拉菜单项命中不到（真机：公众号「内容管理」→「原创」）；`locate(hover_first=true)` 只对"hover 同名文本"有效，故新增 `human_dom_hover`，用法 `hover("内容管理")` → 等 0.3–0.5s → `locate("原创")`。② 公众号**发表后无法补原创声明**（原创列表只含发表前声明的文章，无补声明入口）⇒ 顺序纪律"先声明原创 → 再发表"，否则只能删除重发（重置阅读数据）。工具数 103。
 
+- **`hover`/`scroll_into_view` 未命中时返回 `near_misses` 近邻候选**：真机 `hover("内容管理")` 返回 `not_found`，实际侧栏文案是「内容与互动」——只报 not_found 会让人误判成"元素不在池里"。现在按 query 前 2 字做包含匹配，返回可见元素 `{text,tag,box}`（面积小的优先），配合 `page_navigating`/`not_found` 可区分"文案不一致 / 页面未就绪 / 元素真不存在"三种情况。扩展版本 8→9。
+
 ### 修复
 
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**

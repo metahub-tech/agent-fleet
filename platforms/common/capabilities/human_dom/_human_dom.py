@@ -214,7 +214,7 @@ def profile_state(installed: bool, connected: bool) -> str:
 
 
 #: 当前扩展协议版本；新增/改动 op 时 +1（与 extension/content.js 的 EXT_VERSION 同步）。
-EXT_VERSION = 8
+EXT_VERSION = 9
 
 #: 各 op 要求的最低扩展版本：服务端工具存在 ≠ 客户端支持该 op。
 #: op → 引入该 op 时的扩展版本。**必须写"引入时的版本"字面量，不能跟 `EXT_VERSION`**：
@@ -347,6 +347,11 @@ class HumanDomCapability(CapabilityModule):
         except Exception:
             return None
         r.pop("id", None)
+        if not r.get("ok"):
+            # 把"为什么没找到"带回去：近邻候选能区分"文案不一致"与"元素真的不存在"。
+            return {"failed": True, "reason": r.get("reason", "not_found"),
+                    "near_misses": r.get("near_misses") or [],
+                    "body_len": r.get("body_len"), "readyState": r.get("readyState")}
         screen = ((r.get("value") or {}).get("screen") or {}) if isinstance(r.get("value"), dict) else {}
         center = screen.get("center") or []
         if len(center) != 2:
@@ -567,6 +572,15 @@ class HumanDomCapability(CapabilityModule):
             if not q and not sel:
                 return {"ok": False, "reason": "bad_request", "error": "query 与 selector 至少给一个"}
             moved = await self._hover_at(pid, q, sel)
+            if isinstance(moved, dict) and moved.get("failed"):
+                out = {"ok": False, "reason": moved.get("reason") or "not_found",
+                       "resolved_profile": pid,
+                       "near_misses": moved.get("near_misses") or [],
+                       "hint": ("没找到要 hover 的元素。若 near_misses 里有近似文案，改用它；"
+                                "若为空，可能是文案完全不一致/元素未渲染；也可改用 selector")}
+                if moved.get("readyState"):
+                    out["readyState"] = moved["readyState"]
+                return out
             if not moved:
                 return {"ok": False, "reason": "not_found", "resolved_profile": pid,
                         "hint": "hover 目标没找到（query 走全元素文本匹配；也可改用 selector）"}

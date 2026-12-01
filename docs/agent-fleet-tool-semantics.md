@@ -39,6 +39,17 @@
 - **只反映当前 DOM 里已渲染的图**：懒加载区域先 `scroll_into_view` 再读；
 - `region` 用**屏幕坐标**（与 `tap` 同空间），内部换算到视口。
 
+### A3.5 「找不到」时的诊断：`near_misses`（2026-12-01）
+
+`hover` / `scroll_into_view` 找不到目标时，会带回 `near_misses[]`（按 query 前 2 个字做包含匹配的
+可见元素，含 `text/tag/box`，面积小的优先）。它能区分两种情况：
+
+| 现象 | 含义 | 动作 |
+|---|---|---|
+| `near_misses` 里有近似文案（如"内容与互动" vs "内容管理"） | **文案不一致** | 用实际文案重试 |
+| `near_misses` 为空 + `page_navigating` | 页面还没就绪 | 等 1–2s 重试 |
+| `near_misses` 为空 + `not_found` | 元素真的不在当前 DOM | 换页面/改选择器/`hover` 其它触发点 |
+
 ### A4. `human_dom_scroll_into_view`
 
 滚完**重新读取** rect 并换算屏幕坐标返回（`value.screen`），并给 `in_viewport` / `scroll_delta`。

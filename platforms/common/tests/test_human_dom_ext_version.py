@@ -124,5 +124,5 @@ def test_per_op_minimum_does_not_follow_current_version():
     b = _Bridge(7)
     assert _human_dom.ext_outdated_error(b, "p", "scroll_into_view") is None
     assert _human_dom.ext_outdated_error(b, "p", "overlays") is None
-    # 但 ext_ok 仍应显示"落后"（这是 ext_ok 的职责）
-    assert _human_dom.EXT_VERSION == 8
+    # ext_ok 跟随当前版本（会随版本升级变为 false），这是 ext_ok 的职责
+    assert _human_dom.EXT_VERSION >= _human_dom.OP_MIN_EXT["overlays"]

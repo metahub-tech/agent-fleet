@@ -317,9 +317,34 @@ function domReadImages(m){
           frame_url: location.href};
 }
 
+function _nearMisses(query, limit){
+  // "找不到"时给**近邻候选**：按 query 前 2 个字做包含匹配，返回可见元素的文本片段+box。
+  // 真机（2026-12-01）：`hover("内容管理")` 返回 not_found，实际侧栏文案是"内容与互动"——
+  // 只报 not_found 会让人以为是"元素不在池里"，而其实是**文案不一致**。
+  const q = String(query || "").trim();
+  if(q.length < 2) return [];
+  const head = q.slice(0, 2).toLowerCase();
+  const out = [], seen = new Set();
+  for(const el of document.querySelectorAll("body *")){
+    const txt = String(el.innerText || "").replace(/\s+/g, " ").trim();
+    if(!txt || !txt.toLowerCase().includes(head)) continue;
+    const r = el.getBoundingClientRect();
+    if(r.width <= 0 || r.height <= 0) continue;
+    const key = txt.slice(0, 40);
+    if(seen.has(key)) continue;
+    seen.add(key);
+    out.push({text: txt.slice(0, 80), tag: el.tagName.toLowerCase(),
+              box: {left: r.left, top: r.top, width: r.width, height: r.height},
+              area: Math.round(r.width * r.height)});
+  }
+  out.sort((a, b) => a.area - b.area);       // 面积小的更像"那个按钮"
+  return out.slice(0, limit || 8).map(x => { delete x.area; return x; });
+}
+
+
 function domScrollIntoView(m){
   const el = scrollTarget(m);
-  if(!el) return {ok:false, reason:"not_found"};
+  if(!el) return Object.assign(_notFound(m, {near_misses: _nearMisses(m.query, 8)}), {ok:false});
   const block = String(m.block || "center");
   const before = window.scrollY;
   try{ el.scrollIntoView({block, inline:"nearest", behavior:"instant"}); }
@@ -509,7 +534,7 @@ function probeAt(m){
 }
 // 扩展协议版本：服务端按它判断"客户端是否支持某个 op"（工具存在 ≠ 能力可用）。
 // 每当新增/改动 op，**必须 +1**，并同步 human_dom 侧 REQUIRED_EXT_VERSION。
-const EXT_VERSION = 8;   // 8: read 未命中区分 page_navigating（页面导航中）
+const EXT_VERSION = 9;   // 9: 找不到时回 near_misses 近邻候选（诊断文案不一致）
 
 let ws = null;
 function connect(){
