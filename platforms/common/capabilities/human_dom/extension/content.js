@@ -333,11 +333,29 @@ function domScrollIntoView(m){
           tag: el.tagName.toLowerCase()};
 }
 
+function _pageState(){
+  // "元素找不到"有两种完全不同的原因：页面正在导航/白屏（等一下就好） vs 真的没有（要改选择器）。
+  // 只给 reason:"not_found" 会让调用方分不清"重试"还是"改选择器"（真机 2026-12-01）。
+  try{
+    return {readyState: String(document.readyState || ""),
+            url: String(location.href || ""),
+            body_len: document.body ? String(document.body.innerText || "").length : 0};
+  }catch(e){ return {readyState: "", url: "", body_len: 0}; }
+}
+function _notFound(m, extra){
+  const st = _pageState();
+  const loading = st.readyState && st.readyState !== "complete";
+  const blank = st.body_len === 0;
+  const reason = (loading || blank) ? "page_navigating" : "not_found";
+  return Object.assign({ok:false, reason, readyState: st.readyState, page_url: st.url,
+                        body_len: st.body_len, selector: (m && (m.selector || m.frame)) || ""},
+                       extra || {});
+}
 function domRead(m){
   const sel = String(m.selector || "").trim();
   if(!sel) return {ok:false, reason:"bad_request", error:"selector 必填"};
   const rootInfo = readRoot(m);
-  if(rootInfo.error) return {ok:false, reason:rootInfo.error};
+  if(rootInfo.error) return Object.assign(_notFound(m, {frame_error: rootInfo.error}), {ok:false});
   const doc = rootInfo.doc;
   let els = nodesOf(doc, sel);
   const f = m.filter || null;
@@ -362,10 +380,12 @@ function domRead(m){
   }
   const idxWanted = Number.isInteger(m.index) ? m.index : -1;
   const el = idxWanted >= 0 ? els[idxWanted] : els[0];
-  if(!el) return {ok:false,
-                 reason: (Number.isInteger(m.index) && m.index >= 0) ? "index_out_of_range" : "not_found",
-                 count: els.length, frame_url:rootInfo.url,
-                 frame_used: rootInfo.used || "", in_frame: !!rootInfo.used};
+  if(!el) return (Number.isInteger(m.index) && m.index >= 0)
+    ? {ok:false, reason:"index_out_of_range", count: els.length, frame_url:rootInfo.url,
+       frame_used: rootInfo.used || "", in_frame: !!rootInfo.used}
+    : Object.assign(_notFound(m, {count: 0, frame_url: rootInfo.url,
+                                  frame_used: rootInfo.used || "", in_frame: !!rootInfo.used}),
+                    {ok:false});
   if(mode === "value") return {ok:true, value:String(el.value ?? ""), frame_url:rootInfo.url};
   if(mode === "attr"){
     const name = String(m.attr || (f && f.attr) || "");

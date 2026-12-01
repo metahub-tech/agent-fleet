@@ -231,6 +231,27 @@ OP_MIN_EXT = {
 }
 
 
+def timeout_reason(bridge, pid, tab=""):
+    """区分"profile 没连"与"连了但这次请求超时"（后者等 1–2 秒重试即可）。
+
+    真机（2026-12-01）：`read` 偶发 `ok:false / reason` 空（页面正在导航、content script 尚未应答）。
+    调用方无法判断该"重试"还是"F5"，只能猜。这里用"桥上是否还有该 profile 的 client"做判据：
+    - 有 client ⇒ `tab_busy`（页面在导航/忙），建议 1–2s 后重试；
+    - 无 client ⇒ `no_tab_for_profile`（该标签页没连上），建议 F5。
+    """
+    alive = False
+    try:
+        alive = bridge.client_for_tab(pid, (tab or "").strip() or None) is not None
+    except Exception:
+        alive = False
+    if alive:
+        return {"ok": False, "reason": "tab_busy", "resolved_profile": pid,
+                "hint": "该标签页仍连接但本次请求超时（页面可能在导航/重排）；等 1–2 秒重试，"
+                        "连续 3 次仍失败再 F5"}
+    return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
+            "hint": "该 profile 没有可用标签页：服务重启后旧页面不会自动重连，先 F5 刷新目标任务页"}
+
+
 def ext_outdated_error(bridge, pid, op, extra=None):
     """请求超时/失败时判断「是不是扩展副本太旧」。
 
@@ -345,6 +366,9 @@ class HumanDomCapability(CapabilityModule):
 
             query 可省略（2026-11-28）：**只给 css 也能用** —— 返回该选择器命中的候选（含 text），
             这是"无 CDP 时读任意选择器文本"的最便宜路径。query 与 css 都为空 → `bad_request`。
+            `page_navigating`：元素找不到且页面 readyState≠complete 或 body 为空 ⇒ **等一下重试**；
+            `tab_busy`：该标签页仍连着但本次请求超时（页面导航/重排）⇒ 1–2 秒后重试；
+            `no_tab_for_profile`：该 profile 没有可用标签页 ⇒ **F5**。（三者动作不同，别混。）
             省略 profile 时解析到当前活跃 operator profile(非硬 default); 成功带 resolved_profile。
             先 human_browser_open 并等页面 load。未命中/桥未连会建议改用 vision_locate。
 
@@ -418,10 +442,9 @@ class HumanDomCapability(CapabilityModule):
                                               {"resolved_profile": pid})
                 if outdated:
                     return outdated
-                return {"ok": False, "reason": "no_tab_for_profile", "resolved_profile": pid,
-                        "error": f"{type(e).__name__}: {e}",
-                        "hint": "该 profile 没有可用标签页：服务重启后旧页面不会自动重连，"
-                                "先按 F5 刷新目标任务页（human_dom_status 里看 tabs_connected）"}
+                busy = timeout_reason(bridge, pid, tab)
+                busy["error"] = f"{type(e).__name__}: {e}"
+                return busy
             r.pop("id", None)          # 桥内部请求号，不属于工具契约
             # mode=rect：顺手把视口坐标换成屏幕坐标（与 tap/截图同空间）。
             # 为什么在这里做：调用方拿 rect 就是为了点；让调用方自己换算，

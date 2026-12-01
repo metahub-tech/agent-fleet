@@ -77,3 +77,10 @@ def test_cache_reuses_within_ttl_and_refreshes_after():
     assert len(calls) == 1
     sd._CACHE["k"] = (0.0, 1)                    # 模拟过期
     assert sd.cached("k", 60, fn) == 2
+
+
+def test_console_windows_degrades_on_non_windows():
+    """非 Windows 返回 count=None，不误报"弹窗"。"""
+    out = sd.console_windows()
+    assert "count" in out
+    assert out["count"] is None or isinstance(out["count"], int)
