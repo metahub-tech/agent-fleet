@@ -34,6 +34,11 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 TASK_NAME = os.environ.get("FLEET_SERVICE_TASK", "MCP-WinDevice")
+
+#: Windows：从无控制台进程（pythonw）spawn 子进程时不要弹控制台窗口。
+#: 真机事故（2026-12-01：屏幕上"一直不停弹 cmd 黑窗口"）：面板每 3–9 秒调一次
+#: powershell/git，每次都新建控制台 ⇒ 用户看到持续闪窗。
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MCP_PORT = int(os.environ.get("FLEET_SERVICE_PORT", "8766"))
 AUDIT = Path(os.path.expanduser(os.environ.get("FLEET_TOOL_AUDIT_PATH",
                                                "~/.agent-fleet/tool-audit.jsonl")))
@@ -92,7 +97,8 @@ def _ps(cmd: str, timeout: float = 6.0) -> str:
     """跑一条 PowerShell 并返回 stdout（失败返回空串，绝不抛）。"""
     try:
         p = subprocess.run(["powershell", "-NoProfile", "-Command", cmd],
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, timeout=timeout,
+                           creationflags=_NO_WINDOW)
         return (p.stdout or "").strip()
     except Exception:
         return ""
@@ -140,7 +146,8 @@ def build_info(repo: str | None = None) -> dict:
     repo = repo or os.environ.get("FLEET_REPO", r"C:\Users\qjl\agent-fleet")
     try:
         p = subprocess.run(["git", "-C", repo, "rev-parse", "--short", "HEAD"],
-                           capture_output=True, text=True, timeout=5)
+                           capture_output=True, text=True, timeout=5,
+                           creationflags=_NO_WINDOW)
         head = (p.stdout or "").strip() or "unknown"
     except Exception:
         head = "unknown"
@@ -164,7 +171,8 @@ def run_action(name: str, task: str = TASK_NAME, timeout: float = 20.0) -> dict:
                 f'Start-ScheduledTask -TaskName "{task}"')
     try:
         p = subprocess.run(["powershell", "-NoProfile", "-Command", body],
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, timeout=timeout,
+                           creationflags=_NO_WINDOW)
         ok = p.returncode == 0
         return {"ok": ok, "requested": name, "returncode": p.returncode,
                 "stdout": (p.stdout or "").strip()[:500],
@@ -201,7 +209,7 @@ def refresh_snapshot(full: bool = True) -> dict:
         "dashboard": {"pid": os.getpid(), "uptime_s": round(time.time() - START_TS, 1)},
         "listen_pid": listening_pid(),
         "health": mcp_health(),
-        "build": build_info(),
+        "build": cached("build", 30.0, build_info),
         "audit_tail": tail_audit(5),
     }
     if full:
