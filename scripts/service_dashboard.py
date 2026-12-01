@@ -141,14 +141,25 @@ def mcp_health(port: int = MCP_PORT, timeout: float = 2.0) -> dict:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
-def console_windows() -> dict:
+def _descendant_pids(root_pid: int) -> set[int]:
+    """root_pid 的全部子孙进程（psutil 不可用则只含自身）。"""
+    try:
+        import psutil
+        root = psutil.Process(root_pid)
+        return {p.pid for p in root.children(recursive=True)} | {root_pid}
+    except Exception:
+        return {root_pid}
+
+
+def console_windows(own_pid: int | None = None) -> dict:
     """统计**可见的控制台窗口**数量（弹窗回归探针）。
 
     为什么需要：面板曾在 pythonw 里每 3–9 秒 spawn powershell/git，子进程各建一个控制台，
-    用户看到"一直不停弹 cmd 黑窗"。加 `CREATE_NO_WINDOW` 后消失，但**靠人眼盯屏幕不可靠**——
-    这里读窗口列表（class 名）作为自动判据：count>0 就说明又有控制台窗口在弹。
+    用户看到"一直不停弹 cmd 黑窗"。加 `CREATE_NO_WINDOW` 后消失，但**靠人眼盯屏幕不可靠**。
 
-    用 ctypes 读 user32（不依赖 pywin32），失败返回 None（非 Windows/权限不足时不误报）。
+    口径：默认只算**本面板进程树内**的控制台窗口（`count`）——用户自己的终端、别的 agent 的
+    控制台都不该让这里报警；`machine_count` 另给全机数量供参考。
+    非 Windows / 权限不足 → `count=None`（不误报）。
     """
     if os.name != "nt":
         return {"count": None, "reason": "not_windows"}
@@ -158,7 +169,8 @@ def console_windows() -> dict:
         user32 = ctypes.windll.user32
         classes = ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS",
                    "conhost", "PseudoConsoleWindow")
-        hits = []
+        mine = _descendant_pids(own_pid or os.getpid())
+        all_hits, my_hits = [], []
 
         @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         def _cb(hwnd, _lparam):
@@ -168,16 +180,23 @@ def console_windows() -> dict:
                 buf = ctypes.create_unicode_buffer(256)
                 user32.GetClassNameW(hwnd, buf, 256)
                 name = buf.value or ""
-                if any(c.lower() in name.lower() for c in classes):
-                    tb = ctypes.create_unicode_buffer(256)
-                    user32.GetWindowTextW(hwnd, tb, 256)
-                    hits.append({"class": name, "title": tb.value or ""})
+                if not any(c.lower() in name.lower() for c in classes):
+                    return True
+                tb = ctypes.create_unicode_buffer(256)
+                user32.GetWindowTextW(hwnd, tb, 256)
+                pid = wintypes.DWORD(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                item = {"class": name, "title": tb.value or "", "pid": int(pid.value)}
+                all_hits.append(item)
+                if int(pid.value) in mine:
+                    my_hits.append(item)
             except Exception:
                 pass
             return True
 
         user32.EnumWindows(_cb, 0)
-        return {"count": len(hits), "windows": hits[:5]}
+        return {"count": len(my_hits), "windows": my_hits[:5],
+                "machine_count": len(all_hits)}
     except Exception as e:  # noqa: BLE001
         return {"count": None, "reason": f"{type(e).__name__}: {e}"}
 
@@ -253,7 +272,7 @@ def refresh_snapshot(full: bool = True) -> dict:
         "build": cached("build", 30.0, build_info),
         "audit_tail": tail_audit(5),
         # 弹窗回归探针：>0 说明又从无控制台宿主 spawn 了控制台程序（详见 console_windows 注释）
-        "console_windows": cached("console", 5.0, console_windows),
+        "console_windows": cached("console", 5.0, lambda: console_windows(os.getpid())),
     }
     if full:
         snap["task"] = task_state()
@@ -321,7 +340,7 @@ td{padding:3px 0;vertical-align:top}td:first-child{color:#8b96a8;width:38%}
   <div class="card"><h2>MCP /health</h2><div class="big" id="health">…</div><div class="dim" id="health2"></div></div>
   <div class="card"><h2>监听进程</h2><div class="big" id="pid">…</div><div class="dim" id="uptime"></div></div>
   <div class="card"><h2>构建版本</h2><div class="big" id="build">…</div><div class="dim">git 短 HEAD</div></div>
-  <div class="card"><h2>可见控制台窗口</h2><div class="big" id="cwin">…</div><div class="dim" id="cwin2">应为 0；&gt;0 说明又在弹黑窗</div></div>
+  <div class="card"><h2>可见控制台窗口</h2><div class="big" id="cwin">…</div><div class="dim" id="cwin2">面板进程树内应为 0；&gt;0 说明又在弹黑窗</div></div>
   <div class="card" style="grid-column:1/-1"><h2>审计尾行（最近 5 条工具调用）</h2><pre id="audit">…</pre></div>
   <div class="card" style="grid-column:1/-1"><h2>原始状态</h2><pre id="raw">…</pre></div>
 </div>
@@ -343,7 +362,8 @@ async function refresh(){
     const cw = d.console_windows||{};
     if(cw.count === null || cw.count === undefined){ el('cwin','n/a','dim'); el('cwin2', cw.reason||''); }
     else { el('cwin', String(cw.count), cw.count>0?'bad':'ok');
-           el('cwin2', cw.count>0 ? ('窗口: '+((cw.windows||[]).map(w=>w.class).join(', ')||'?')) : '正常'); }
+           el('cwin2', cw.count>0 ? ('窗口: '+((cw.windows||[]).map(w=>w.class).join(', ')||'?'))
+                                 : ('正常（全机 '+(cw.machine_count ?? '?')+' 个，属他人/既有）')); }
     el('audit', (d.audit_tail||[]).map(x=>`${x.ts||''}  ${x.tool||''}  ${x.ms||''}ms  ok=${x.ok}  build=${x.build||''}`).join('\\n')||'（无审计行）');
     el('raw', JSON.stringify(d,null,2));
   }catch(e){ el('health','面板取状态失败','bad'); el('raw', String(e)); }
