@@ -1,0 +1,60 @@
+# agent-fleet
+
+> agent-fleet is a set of MCP (Model Context Protocol) servers that give AI agents — Claude Code, Cursor,
+> Cline, OpenClaw, Antigravity, Hermes and any MCP client — hands and eyes on real Windows, macOS, Android
+> and iOS devices. One tool vocabulary across platforms: screenshots, taps, native UI trees, app
+> install/launch, file transfer, shell, browser automation and vision fallback. Self-hosted over Tailscale;
+> no cloud device farm. Apache-2.0.
+
+Install (from git during the alpha):
+
+```bash
+uvx --from "git+https://github.com/metahub-tech/agent-fleet@v0.8.14-alpha#subdirectory=cli" agent-fleet setup
+```
+
+Connect an MCP client to `http://<device-host>:8766/mcp` (Windows), `:8767` (macOS), `:8768` (Android),
+`:8769` (iOS). Call `list_capabilities()` first — it is the only runtime authority on which tools a device
+exposes.
+
+## Documentation
+
+- [README](https://github.com/metahub-tech/agent-fleet/blob/main/README.md): what it is, install, architecture, tool surface, comparison, FAQ
+- [Install for agents](https://github.com/metahub-tech/agent-fleet/blob/main/docs/install-for-agents.md): deterministic, agent-readable install playbook (MCP server + skills + human-browser DOM extension)
+- [Use cases](https://github.com/metahub-tech/agent-fleet/blob/main/docs/use-cases.md): copy-paste prompts for desktop QA, mobile E2E, cross-platform smoke tests, logged-in browser work, remote devices, vision fallback
+- [Comparison](https://github.com/metahub-tech/agent-fleet/blob/main/docs/comparison.md): vs Appium, Playwright MCP, single-platform MCP servers, cloud device farms
+- [FAQ](https://github.com/metahub-tech/agent-fleet/blob/main/docs/faq.md): requirements, security, multi-agent leases, troubleshooting
+- [Architecture](https://github.com/metahub-tech/agent-fleet/blob/main/docs/architecture.md): bridge design, jump-host model, ports
+- [Roadmap](https://github.com/metahub-tech/agent-fleet/blob/main/docs/roadmap.md): platform coverage and release plans
+- [Agent host setup](https://github.com/metahub-tech/agent-fleet/blob/main/docs/agent-host-setup.md): MCP client config and skill symlinks
+- [Install pattern](https://github.com/metahub-tech/agent-fleet/blob/main/docs/install-pattern.md): low-level script contract for custom deployments
+
+## Platform manuals
+
+- [Windows](https://github.com/metahub-tech/agent-fleet/blob/main/docs/platforms/windows.md)
+- [macOS](https://github.com/metahub-tech/agent-fleet/blob/main/docs/platforms/macos.md)
+- [Android](https://github.com/metahub-tech/agent-fleet/blob/main/docs/platforms/android.md)
+- [iOS](https://github.com/metahub-tech/agent-fleet/blob/main/docs/platforms/ios.md)
+
+## Agent skills shipped with the repo
+
+- [using-win](https://github.com/metahub-tech/agent-fleet/blob/main/platforms/windows/skills/using-win/SKILL.md)
+- [using-mac](https://github.com/metahub-tech/agent-fleet/blob/main/platforms/macos/skills/using-mac/SKILL.md)
+- [using-android](https://github.com/metahub-tech/agent-fleet/blob/main/platforms/android/skills/using-android/SKILL.md)
+- [using-ios](https://github.com/metahub-tech/agent-fleet/blob/main/platforms/ios/skills/using-ios/SKILL.md)
+- [using-human-dom](https://github.com/metahub-tech/agent-fleet/blob/main/platforms/common/skills/using-human-dom/SKILL.md)
+
+## Core tools
+
+`take_screenshot`, `tap`, `swipe`, `long_press`, `type_text`, `press_key`, `dump_ui`, `find_elements`,
+`tap_element`, `launch_app`, `terminate_app`, `install_app`, `list_devices`, `current_app`,
+`read_file`, `write_file`, `push_file`, `pull_file`, `run_shell`, `start_process`, `acquire`, `release`,
+`get_status`, `list_capabilities`.
+
+Optional capabilities add browser (`agent_browser`, `human_browser`, `human_dom`) and vision
+(`vision_locate`, `vision_tap`, `vision_locate_image`).
+
+## Notes
+
+- Status: `v0.8.14-alpha` — interfaces may change between minor versions.
+- License: Apache-2.0.
+- Source: https://github.com/metahub-tech/agent-fleet
