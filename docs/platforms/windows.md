@@ -22,6 +22,8 @@ powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/met
 
 wizard 结束时会打印你的 **Tailscale 主机名** + **win-device 的 MCP endpoint URL** + agent 端配置 snippet。
 
+> **Python 自动安装兜底**：本机缺 Python 3.10+（包括 `python` 只是 Microsoft Store 占位别名的情况）时，脚本按 `winget` → `uv python install 3.12` → [python.org 3.12.10 安装包](https://www.python.org/downloads/windows/) 的顺序自动尝试；Win10 没有 `winget` 也能继续完成安装。
+
 > **GUI 测试还需要一步手动配置**：Windows 重启后任务能自动重启的前提是有用户登录到桌面，所以要打开自动登录 —— 见 [§5 自动登录](#5-自动登录gui-测试必需)。
 >
 > **升级新版本**：同一行 `install.ps1` 命令重跑即可（它会处理 fetch + checkout）。
@@ -89,7 +91,7 @@ powershell -ExecutionPolicy Bypass -File .\platforms\windows\scripts\setup-windo
 |---|---|
 | 0/5 | 自动清理 v0.1 残留（旧 task `MCP-DesktopCommander` / 旧防火墙规则 / npm 全局 `desktop-commander` / portproxy 项） |
 | 1/5 | 检查 Tailscale 已登录 |
-| 2/5 | 装 Python 3.12（若未装或版本 < 3.10） |
+| 2/5 | 检查并安装 Python 3.12（若未装或版本 < 3.10；依次 winget → uv → python.org，无 winget 也可） |
 | 3/5 | 在 `platforms\windows\server\.venv` 建虚拟环境，装依赖 |
 | 4/5 | 防火墙：8766 仅 Tailscale IP 段（100.64.0.0/10 + fd7a:115c:a1e0::/48）入站允许 |
 | 5/5 | 注册 Task Scheduler 任务 `MCP-WinDevice`（登录时自启），立刻启动并自检端口 |

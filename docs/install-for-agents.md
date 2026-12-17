@@ -74,7 +74,7 @@ lsof -nP -iTCP:8766 -iTCP:8767 -iTCP:8768 -iTCP:8769 -sTCP:LISTEN
 
 - **端口已在听** → 这台机器可能已经装过（进 S2 直接自检，别重装）。
 - **缺 `uv`** → 先装：`curl -LsSf https://astral.sh/uv/install.sh | sh`（mac）或 `irm https://astral.sh/uv/install.ps1 | iex`（Win）。
-- **缺 Python 3.10+** → Win 用 `winget install Python.Python.3.12`；mac 用 `brew install python@3.12`。
+- **缺 Python 3.10+** → Win 直接跑 §S1 的 `setup-windows.ps1`（会自动装：依次 winget → uv → python.org 安装包，Win10 无 winget 也可）；注意 Win10 上 `python` 常是 Microsoft Store 占位别名，以 `python --version` 是否真的输出 `Python 3.x` 为准。mac 用 `brew install python@3.12`。
 - **缺 Chrome** → 与 human_browser / human_dom / agent_browser 相关的能力会 `unavailable`，但 core 工具照常可用。装 Chrome 是**人类选择**（浏览器登录态属于人）。
 
 ---

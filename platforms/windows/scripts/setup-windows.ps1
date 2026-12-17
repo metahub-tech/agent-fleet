@@ -145,26 +145,144 @@ Write-Host "     fqdn     : $tsDNS"
 # ---------- 2. Python 3.10+ ----------
 Write-Host ""
 Write-Host "[2/5] Python 3.10+" -ForegroundColor Yellow
+
 function Test-PythonOk {
-    if (-not (Get-Command python -ErrorAction SilentlyContinue)) { return $false }
-    $v = (python --version 2>&1)
+    # `python` is often the Microsoft Store alias stub on a fresh Windows 10:
+    # Get-Command finds it, but running it writes "Python was not found" to
+    # stderr. With $ErrorActionPreference = "Stop" a bare `python --version
+    # 2>&1` throws NativeCommandError and aborts before the install fallbacks
+    # below get a chance to run. Probe it defensively instead.
+    $cmd = Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $cmd) { return $false }
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $v = (& python --version 2>&1 | Out-String).Trim()
+        $code = $LASTEXITCODE
+    } catch {
+        return $false
+    } finally {
+        $ErrorActionPreference = $prevEAP
+    }
+    if ($code -ne 0) { return $false }
     if ($v -match "Python (\d+)\.(\d+)\.") {
         return ([int]$Matches[1] -gt 3) -or ([int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 10)
     }
     return $false
 }
-if (Test-PythonOk) {
-    Write-Host "  ok $((python --version 2>&1))"
-} else {
-    Write-Host "  installing Python 3.12..."
-    winget install --id Python.Python.3.12 -e --accept-source-agreements --accept-package-agreements
+
+function Refresh-PathFromRegistry {
     $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + `
                 [System.Environment]::GetEnvironmentVariable("Path","User")
+}
+
+function Add-DirToPath([string]$Dir) {
+    if ($Dir -and (Test-Path $Dir) -and ($env:Path -notlike "*$Dir*")) {
+        $env:Path = "$Dir;$env:Path"
+    }
+}
+
+function Invoke-ExternalQuiet {
+    # Native tools (winget / uv) write progress and warnings to stderr. Keep
+    # that from tripping $ErrorActionPreference = "Stop" and return the exit code.
+    param([scriptblock]$Block)
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Block
+        return $LASTEXITCODE
+    } catch {
+        return 1
+    } finally {
+        $ErrorActionPreference = $prevEAP
+    }
+}
+
+if (Test-PythonOk) {
+    Write-Host "  ok $(python --version 2>&1)"
+} else {
+    Write-Host "  installing Python 3.12..."
+
+    # 1) Preferred: winget (present on Windows 11 and most updated Windows 10).
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        Write-Host "  trying winget: Python.Python.3.12"
+        $rc = Invoke-ExternalQuiet { winget install --id Python.Python.3.12 -e --accept-source-agreements --accept-package-agreements }
+        Write-Host "  winget exit code: $rc"
+        Refresh-PathFromRegistry
+        if (-not (Test-PythonOk)) { Add-DirToPath (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312") }
+        if (-not (Test-PythonOk)) { Add-DirToPath "C:\Program Files\Python312" }
+    } else {
+        Write-Host "  winget not available; skipping."
+    }
+
+    # 2) Fallback: uv-managed Python. install.ps1 bootstraps uv on fresh machines.
+    if (-not (Test-PythonOk) -and (Get-Command uv -ErrorAction SilentlyContinue)) {
+        Write-Host "  trying uv: uv python install 3.12"
+        $rc = Invoke-ExternalQuiet { uv python install 3.12 }
+        if ($rc -eq 0) {
+            $prevEAP = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            try {
+                $uvPy = (uv python find 3.12 2>$null | Select-Object -First 1)
+            } catch {
+                $uvPy = $null
+            } finally {
+                $ErrorActionPreference = $prevEAP
+            }
+            if ($uvPy) { $uvPy = "$uvPy".Trim() }
+            if ($uvPy -and (Test-Path $uvPy)) {
+                Add-DirToPath (Split-Path -Parent $uvPy)
+            }
+        }
+    }
+
+    # 3) Last resort: official python.org installer (works on Windows 10 without winget).
     if (-not (Test-PythonOk)) {
-        Write-Host "  Python installed but not on PATH; open a new PowerShell and re-run this script." -ForegroundColor Red
+        $pyVer = "3.12.10"
+        $suffix = ""
+        if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") {
+            $suffix = "-arm64"
+        } elseif ($env:PROCESSOR_ARCHITECTURE -eq "AMD64" -or $env:PROCESSOR_ARCHITEW6432 -eq "AMD64") {
+            $suffix = "-amd64"
+        }
+        $pyFile = "python-$pyVer$suffix.exe"
+        $pyUrl = "https://www.python.org/ftp/python/$pyVer/$pyFile"
+        $pyExe = Join-Path $env:TEMP $pyFile
+        Write-Host "  trying python.org: $pyUrl"
+        $prevProgress = $ProgressPreference
+        $ProgressPreference = "SilentlyContinue"
+        try {
+            try {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            } catch {}
+            Invoke-WebRequest -Uri $pyUrl -OutFile $pyExe -UseBasicParsing
+            Write-Host "  downloaded; installing for current user..."
+            $proc = Start-Process -FilePath $pyExe -ArgumentList "/quiet","InstallAllUsers=0","PrependPath=1","Include_test=0" -Wait -PassThru
+            Write-Host "  installer exit code: $($proc.ExitCode)"
+            Remove-Item $pyExe -Force -ErrorAction SilentlyContinue
+        } catch {
+            Write-Host "  python.org install failed: $($_.Exception.Message)" -ForegroundColor Yellow
+        } finally {
+            $ProgressPreference = $prevProgress
+        }
+        Refresh-PathFromRegistry
+    }
+
+    # Pick up a real per-user/all-users install even if PATH lookup was stale.
+    if (-not (Test-PythonOk)) {
+        Add-DirToPath (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312")
+    }
+    if (-not (Test-PythonOk)) {
+        Add-DirToPath "C:\Program Files\Python312"
+    }
+
+    if (-not (Test-PythonOk)) {
+        Write-Host "  ERROR: could not install Python 3.10+ automatically." -ForegroundColor Red
+        Write-Host "  Install Python 3.12 from https://www.python.org/downloads/windows/" -ForegroundColor Red
+        Write-Host "  (tick 'Add python.exe to PATH'), open a new PowerShell and re-run." -ForegroundColor Red
         exit 1
     }
-    Write-Host "  ok $((python --version 2>&1))"
+    Write-Host "  ok $(python --version 2>&1)"
 }
 
 # ---------- 3. Python venv + dependencies ----------

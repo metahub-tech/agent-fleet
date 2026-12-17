@@ -105,6 +105,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 修复
 
+- **全新 Windows 10 安装卡在 `[2/5] Python`：`python` 是 Microsoft Store 占位别名时检测直接中止，且缺 `winget` 时没有兜底**（2026-12-17 真机 test-win10 实测）：旧 `Test-PythonOk` 直接跑 `python --version 2>&1`，Store 别名输出错误到 stderr，在 `$ErrorActionPreference = "Stop"` 下抛 `NativeCommandError` 终止脚本，走不到自己的 Python 安装分支；而安装分支只认 `winget`，Win10 未装 App Installer 时 `winget` 本身不存在。现在 `Test-PythonOk` 容错探测（Store 桩/非零退出均判未安装），缺 Python 时依次尝试 `winget` → `uv python install 3.12` → python.org 官方 3.12.10 安装包（`InstallAllUsers=0 PrependPath=1`），并刷新/补全 PATH（含常见 per-user 路径）；全部失败才给出明确手动安装指引。`docs/platforms/windows.md`、`platforms/windows/README.md`、`docs/install-for-agents.md` 同步。
+
 - **`human_dom_fill` 的假绿**（2026-11-28 真机）：旧实现回读时用"整页重新 locate 该片段"——只要页面上任何地方出现这段文字就判 `verified:true`，于是"标题被写进正文"也会通过。现在回读锚定**被点击的元素**：新增 content script `probe_at(screen_x, screen_y)`（`elementFromPoint` 取该点元素，返回 `tag/selector/value/text/vp/chrome_px/geom`），只有**它自己**含片段才算落字；`fill` 的结果新增 `target` 字段（证明写进了哪个元素），失败时也带。**回读对象错了，回读就等于"只要能找到就算对"。**
 
 - **`run_actions` 白名单去掉 `file_get`**：它会把最多 4 MiB 的 base64 塞进**一个**批量响应，既撑爆上下文，也让其它步的结果被淹没。取字节应当是一次单独、有意识的调用；其余工具不受影响。
