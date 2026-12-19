@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 变更
 
+- **设备租约改为 `lease_token` 绑定，修复 DSH 多 agent 共享一条 MCP session 时租约失效（2026-12-19 报告）**：原 `_device_state.guard` 只比对 MCP session id，且 `session_id is None` 直接 fail-open、同名 `holder_name` 可重新绑定。DSH 的 MCP client 是全局单连接，多个 agent 共享同一个 `Mcp-Session-Id`（报告中的 `482c1011`），于是未 `acquire` 的 agent 也能调用设备工具、续租并与其他 agent 争抢前台窗口（坐标/Ctrl+A 落入错误窗口）。现在：
+  1. `acquire(holder_name=...)` 返回秘密 **`lease_token`**；租约存续期间每个设备工具调用（含 browser / vision / human_dom 与 `release`）都必须传 `lease_token`，缺/错 token、仅同名 `holder_name`、共享 MCP session、无 session 的调用一律拒绝 `{ok:false, reason:"device_leased", lease_token_required:true, ...}`，不再 fail-open；token 不随 MCP 重连失效，知道 `holder_name` 不能重绑/释放。
+  2. `LeaseGate` 在 `on_list_tools` 给每个受门禁工具 schema 补可选 `lease_token` 参数，并在 `on_call_tool` 校验后从参数里剥离再调用工具函数（`acquire`/`release` 直接声明该参数）；`get_status` / `list_*` 不暴露 token，新增 `lease_binding:"lease_token"` 与脱敏 `holder_session_hash`（sha256 前 8 位）供排障。
+  3. 更新 `scripts/smoke_lease.py`（13 项，含同名 holder_name 无 token 抢租约断言）、`platforms/tests/test_lease_integration.py`（新增同 MCP session 仍需 token 的端到端用例）、`test_lease_enforcement.py` / `test_device_state.py`；四平台 skill 与 `docs/install-for-agents.md`、`docs/platforms/*`、`AGENTS.md`、`using-agent-fleet` 全部改为「先 acquire 拿 token，之后每次调用带 lease_token」。
+  > ⚠️ 破坏性变更（alpha 期允许）：`acquire` 之后的设备调用必须带 `lease_token`（否则 `device_leased`）；无主设备上的单次调用不受影响。
+
 - **`human_browser_open` 默认不带调试端口（D 模式）+ 三处配套修正**（2026-11-28 真机实测）：Chrome 158 上只要 `--remote-debugging-port` 真绑上，`navigator.webdriver` 就是 `true`（与扩展无关，.36/.88 双版本一致）。因此 `human_browser_open(..., debug_port=False)` **默认不带该端口**，返回值新增 `debug_port` / `webdriver_expected` 供留痕；`debug_port=True` 只用于 setup/排障。配套：
   1. **LNA flag 与调试端口解耦**：`--disable-features=LocalNetworkAccessChecks` 以前只在 `remote_debug` 时加，导致无端口启动时 content script 连不上 `ws://127.0.0.1:<bridge>`（现场表现 `human_dom_locate` 返回 `no_tab_for_profile`）。现在按"是否启用 human_dom"决定，与端口无关。
   2. **无 CDP 复用检测**：`_detect_reuse` 增加第三条路——按 `--user-data-dir` 匹配**主 Chrome 进程**（psutil）。此前只认 `DevToolsActivePort`，会把手工起的无端口实例判成"没在跑"而再拉一个。
@@ -18,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > ⚠️ 破坏性变更（alpha 期允许）：默认不再自动经 CDP 装扩展——无端口模式装不了扩展，需该 profile 事先手工 `load unpacked` 一次；扩展未加载时 `human_dom_*` 报未连接而非偷偷补端口。
 
 ### 新增
+
+- **入口路由 skill `using-agent-fleet`，随 MCP 一并挂载**：`platforms/common/skills/using-agent-fleet/SKILL.md` 是给已接设备 MCP 的 agent 的第一步规范——先 `list_capabilities()` 再按能力加载对应 skill；给出 UIA → `human_dom`（DOM）→ OCR → 截图的成本递增路由、`human_browser`（真实账号，配 human_dom 扩展）vs `agent_browser`（隔离 profile / 自动化痕迹）的硬规则、profile 同一串与租约规则、`wait_for` / `run_actions` / `start_process` 等省调用习惯，以及常见失败（`device_leased`、`no_tab_for_profile`、`installed=true/connected=false` 等）的分诊。`scripts/install_skills.py` 与 `scripts/install-agent-side.py` 对所有平台角色默认安装它（win/mac 默认 5 个 skill，android/ios 2 个），`agent-fleet setup` 的 skills 交接物也自动包含；四个 server 的 `FastMCP(instructions=...)` 在握手时增加指向 `using-agent-fleet` 的指针（skill 未装时给出 `install_skills.py --platform <role>` 指引）；`docs/install-for-agents.md` S3 明确「装 MCP 必须同一轮装 skill」的强制规范与验证判据，`docs/install-pattern.md`、README 同步。
 
 - **`human_dom_read(mode="rect")` 直接给屏幕坐标**：返回 `{viewport, screen:{center,box}, space:"screen"}`（与 `tap`/截图同空间）；换算失败时把 `space` 标成 `viewport`，**不假装成功**。用途：某些控件（如头条封面「单图/三图」的 label）不在 `locate` 的交互元素索引里、`locate` 命中 0，但有 CSS 选择器可定位——此时用 `read(mode="rect", selector=…)` 拿到可点坐标，比让每个调用方自己复算 `screenY + (outerH-innerH)` 可靠。
 

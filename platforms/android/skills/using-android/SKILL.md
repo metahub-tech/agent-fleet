@@ -62,21 +62,18 @@ uninstall_app(target="com.example.foo")
 
 Mixing these is the #1 mistake. `run_shell` always means "on the phone".
 
-### Multi-agent coordination (enforced, session-bound)
+### Multi-agent coordination (enforced, lease-token-bound)
 
-The lease is **enforced and bound to your MCP session**: while a session holds the device, other sessions' device
-calls are refused with `{ok: false, reason: "device_leased", current_holder, auto_release_in_seconds}`.
-`acquire` / `release` / `get_status` / discovery stay callable by anyone; every device call auto-renews the lease
-(10 idle minutes release it).
+The lease is **enforced and bound to the `lease_token` returned by `acquire`** (not to the MCP session): while a holder exists, device calls without the matching token are refused with `{ok: false, reason: "device_leased", current_holder, lease_token_required: true, auto_release_in_seconds}` — even when multiple agents share one MCP connection. `acquire` / `release` / `get_status` / discovery stay callable by anyone; every device call with the token auto-renews the lease (10 idle minutes release it).
 
 ```
-get_status                             # see who has it
-acquire(holder_name="agent-A")         # claim
-... do work; tools refresh idle timer ...
-release(holder_name="agent-A")         # explicit release
+get_status                                                              # see who has it
+acquire(holder_name="agent-A")                                          # claim -> returns lease_token
+... do work; pass lease_token=<token> on EVERY device tool call ...
+release(holder_name="agent-A", lease_token=<token>)                     # explicit release
 ```
 
-10 minutes of idle auto-releases.
+10 minutes of idle auto-releases. The token survives MCP reconnects and is not tied to `holder_name`; a missing/wrong token is always refused.
 
 ### File transfer between host and phone
 
@@ -204,8 +201,8 @@ v0.7.0-alpha 起，单 MCP 入口可同时挂多台手机。默认行为：
   1. 先调 `list_devices()` 查看连接清单（返回 `alias` / `serial` / `brand` / `model` / `in_use`）。
   2. 调工具时传 `device="<别名或serial>"`，例如 `take_screenshot(device="pixel-8")`；
      或先调 `set_default_device(device="pixel-8")` 设置会话级默认，后续省略 `device`。
-  3. 并行操作多机时，先 `acquire(device="...", holder_name="agent-A")` 拿排他锁，
-     操作完调 `release(device="...", holder_name="agent-A")`。
+  3. 并行操作多机时，先 `acquire(device="...", holder_name="agent-A")` 拿排他锁并拿到 `lease_token`，
+     之后每次设备调用传 `lease_token=<token>`，操作完调 `release(device="...", holder_name="agent-A", lease_token=<token>)`。
 
 别名在 `~/.agent-fleet/android-aliases.json` 中定义，由安装向导自动推断
 （格式：`{brand}-{slug(model)}`，重名按 serial 字典序加 `-1/-2`，fallback 为 `phone-N`）。

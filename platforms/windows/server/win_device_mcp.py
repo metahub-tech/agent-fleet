@@ -119,7 +119,21 @@ UIA_GLYPH_MAX_CHARS = int(os.environ.get("FLEET_UIA_GLYPH_MAX_CHARS", "1") or 1)
 UIA_GLYPH_MAX_NODES = int(os.environ.get("FLEET_UIA_GLYPH_MAX_NODES", "1500") or 1500)
 
 
-mcp = FastMCP("win-device")
+mcp = FastMCP(
+    "win-device",
+    instructions=(
+        "agent-fleet device server. Before the first device operation, call "
+        "list_capabilities() for the live capability list, then load the "
+        "`using-agent-fleet` skill (entry router) and the platform/capability skills "
+        "it names (using-win, using-human-browser, using-human-dom, using-vision, "
+        "using-fleet-browser). If the skill is missing, install it with "
+        "`python3 scripts/install_skills.py --platform win-device` from the "
+        "agent-fleet repo and restart the session (docs/install-for-agents.md S3). "
+        "Key rules: real accounts use human_browser + human_dom (never "
+        "agent_browser); prefer accessibility/DOM before OCR before screenshots; "
+        "confirm the foreground window and the device lease before acting."
+    ),
+)
 
 _state_registry = DeviceStateRegistry()  # name matches android/ios servers
 _SERIAL = "host"
@@ -162,17 +176,27 @@ def acquire(
                           "regardless of activity (0 = idle-only). Use 60-120 for a "
                           "multi-step sequence you do not want to be interrupted."),
     ] = 0,
+    lease_token: Annotated[
+        str,
+        Field(description="Only needed to re-acquire a lease you already hold: pass the "
+                          "lease_token returned by the original acquire(). Never another "
+                          "agent's token; knowing holder_name is not enough."),
+    ] = "",
     ctx: Context = None,
 ) -> dict:
     """Claim exclusive use of this Windows test machine.
 
-    Enforced: once you hold the lease, **only your MCP session** may use this
-    machine. Other sessions receive ``{ok: false, reason: "device_leased"}``
-    until you release it or 10 idle minutes pass. Your own calls auto-renew the
-    lease (including browser / vision / human_dom tools). Re-acquiring with the
-    same holder_name re-binds the lease after a reconnect.
+    Enforced by a **lease token**: this call returns ``lease_token`` and every
+    subsequent device-touching tool call must pass ``lease_token=<token>`` while
+    the lease is held (including browser / vision / human_dom / release). The
+    token — not the MCP session — is the caller identity, so agents sharing one
+    MCP connection are still isolated. A missing/wrong token is refused with
+    ``device_leased``; your token stays valid across MCP reconnects. Keep the
+    token private and release with ``release(holder_name=..., lease_token=...)``.
     """
-    return _state_registry.acquire(_SERIAL, holder_name, ctx_session_id(ctx), ttl_s=int(ttl_s))
+    return _state_registry.acquire(
+        _SERIAL, holder_name, ctx_session_id(ctx), ttl_s=int(ttl_s), lease_token=lease_token
+    )
 
 
 @mcp.tool
@@ -181,10 +205,16 @@ def release(
         str,
         Field(description="Must match the holder_name used in acquire"),
     ] = "anonymous",
+    lease_token: Annotated[
+        str,
+        Field(description="The lease_token returned by acquire()"),
+    ] = "",
     ctx: Context = None,
 ) -> dict:
-    """Release the exclusive-use claim. Only the holder's session can release."""
-    return _state_registry.release(_SERIAL, holder_name, ctx_session_id(ctx))
+    """Release the exclusive-use claim. Requires the lease_token returned by acquire()."""
+    return _state_registry.release(
+        _SERIAL, holder_name, ctx_session_id(ctx), lease_token=lease_token
+    )
 
 
 @mcp.tool

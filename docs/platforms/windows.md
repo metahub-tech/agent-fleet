@@ -206,26 +206,27 @@ Start-ScheduledTask -TaskName MCP-WinDevice
 
 win-device 是 FastMCP streamable-http，**支持多客户端并发连接**——所以多个 agent 同时连不会互相挤掉（这是相比 v0.1 的 winpc-shell 大的改进）。
 
-但 GUI 操作（鼠标、键盘、截屏）有共享物理资源的风险——agent A 在打字时 agent B 抢着点鼠标会互相干扰。所以 win-device 引入了**强制单持有者（绑定 MCP session）**：
+但 GUI 操作（鼠标、键盘、截屏）有共享物理资源的风险——agent A 在打字时 agent B 抢着点鼠标会互相干扰。所以 win-device 引入了**强制单持有者（绑定 `lease_token`，不是 MCP session）**：
 
 ```
-Agent A: acquire(holder_name="agent-A")           # 声明独占（绑定 A 的 MCP session）
-Agent A: take_screenshot()                         # 干活（每次设备调用自动续租）
-Agent A: type_text(...)
-Agent A: release(holder_name="agent-A")           # 显式释放
+Agent A: acquire(holder_name="agent-A")           # 声明独占 → 返回 lease_token
+Agent A: take_screenshot(lease_token=...)         # 干活（每次带 token 调用自动续租）
+Agent A: type_text(..., lease_token=...)
+Agent A: release(holder_name="agent-A", lease_token=...)   # 显式释放
 
-Agent B: get_status()                              # 查谁在用（不受限）
-  → {"in_use": true, "holder": "agent-A", "idle_seconds": 3, ...}
-Agent B: tap(...)                                  # 被拒
+Agent B: get_status()                              # 查谁在用（不受限，不暴露 token）
+  → {"in_use": true, "holder": "agent-A", "lease_token_required": true,
+     "holder_session_hash": "…", "idle_seconds": 3, ...}
+Agent B: tap(...)                                  # 缺 token 被拒（即使共享同一个 MCP session）
   → {"ok": false, "reason": "device_leased", "current_holder": "agent-A",
-     "auto_release_in_seconds": 597, "next_step": "..."}
+     "lease_token_required": true, "auto_release_in_seconds": 597, "next_step": "..."}
 ```
 
-- **强制**：设备有持有者时，只有**持有它的那个 MCP session** 能调用设备工具；其它 session 拿到结构化拒绝，不会静默抢鼠标
-- **无主时谁都能用**：没人持有时不自动加锁（`acquire` 仍是显式动作）
-- **自动续租**：持有者每次设备调用都会刷新 `last_used_at`，**包括 browser / vision / human_dom 这些能力工具**
+- **强制**：设备有持有者时，只有**携带 acquire 返回的 `lease_token`** 的调用能使用设备工具；缺失/错误 token（包括共享同一 MCP session 的另一个 agent、或仅知道同名 `holder_name`）都会拿到结构化拒绝，不会静默抢鼠标
+- **无主时谁都能用**：没人持有时不自动加锁、无需 token（`acquire` 仍是显式动作）
+- **自动续租**：持有者每次带 token 的设备调用都会刷新 `last_used_at`，**包括 browser / vision / human_dom 这些能力工具**
 - **10 分钟无任何设备调用**才释放（惰性清理，无后台线程）
-- **重连续租**：用同一个 `holder_name` 再 `acquire` 会重绑到新 session（断线重连后先 acquire 一次）
+- **重连续租**：token 不随 MCP 重连失效（继续用同一 token；重新 `acquire(holder_name=..., lease_token=...)` 也只续自己的租约）。token 丢失就等 idle 过期，同名 `holder_name` 不能重绑
 
 ---
 

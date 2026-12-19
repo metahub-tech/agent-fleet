@@ -6,6 +6,7 @@ touches ~/.claude.json, so it works for any MCP client (Claude Code, DeepSeek
 Harness, ...). It links (or copies) the skills that belong to one device role:
 
     device usage      platforms/<platform>/skills/using-<short>
+    entry router      platforms/common/skills/using-agent-fleet     (all roles)
     human browser     platforms/common/skills/using-human-browser   (win/mac)
     human DOM         platforms/common/skills/using-human-dom       (win/mac)
     OCR locator       platforms/<platform>/skills/using-vision      (win/mac)
@@ -63,7 +64,10 @@ def default_target() -> Path:
 def plan(platform: str, with_agent_browser: bool) -> list[tuple[str, Path]]:
     """(skill name, source dir) pairs for one platform role, in install order."""
     spec = PLATFORMS[platform]
-    items: list[tuple[str, Path]] = [(spec["skill"], REPO_ROOT / "platforms" / spec["dir"] / "skills" / spec["skill"])]
+    items: list[tuple[str, Path]] = [
+        ("using-agent-fleet", COMMON_SKILLS_DIR / "using-agent-fleet"),
+        (spec["skill"], REPO_ROOT / "platforms" / spec["dir"] / "skills" / spec["skill"]),
+    ]
     if spec["browser"]:
         items.append(("using-human-browser", COMMON_SKILLS_DIR / "using-human-browser"))
         items.append(("using-human-dom", COMMON_SKILLS_DIR / "using-human-dom"))

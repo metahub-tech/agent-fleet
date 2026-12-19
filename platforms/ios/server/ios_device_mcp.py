@@ -256,6 +256,19 @@ def _wda_for(udid: str) -> WdaClient:
 #                  FASTMCP INSTRUCTIONS (handshake)
 # ============================================================
 
+_SKILL_POINTER = (
+    "agent-fleet: before the first device operation call list_capabilities(), then "
+    "load the `using-agent-fleet` skill (entry router) and the platform/capability "
+    "skills it names (using-ios, using-human-browser, using-human-dom, using-vision, "
+    "using-fleet-browser). If the skill is missing, install it with "
+    "`python3 scripts/install_skills.py --platform ios-device` from the agent-fleet "
+    "repo and restart the session (docs/install-for-agents.md S3). Key rules: real "
+    "accounts use human_browser + human_dom (never agent_browser); prefer "
+    "accessibility/DOM before OCR before screenshots; confirm the foreground window "
+    "and the device lease before acting."
+)
+
+
 def _build_instructions() -> str:
     try:
         detected, aliases = _detected_aliased()
@@ -268,6 +281,7 @@ def _build_instructions() -> str:
             "and accept 'Trust this computer' on first connect.\n\n"
             "Note: requires WebDriverAgent (WDA) to be built & deployed to each device via Xcode "
             "(see docs/platforms/ios.md). Tools fail until WDA is reachable."
+            + "\n\n" + _SKILL_POINTER
         )
 
     lines = [f"iOS MCP bridge (multi-device). {len(detected)} device(s) attached:"]
@@ -288,6 +302,8 @@ def _build_instructions() -> str:
         lines.append("  - Pass `device=<alias|udid>` to each tool call, OR")
         lines.append("  - Call set_default_device(device='<alias|udid>') once for THIS session.")
         lines.append("Use list_devices() to refresh the live list at any time.")
+    lines.append("")
+    lines.append(_SKILL_POINTER)
     return "\n".join(lines)
 
 
@@ -385,11 +401,14 @@ def acquire(
         Field(description="Optional short lease: expire this many seconds after acquire, "
                           "regardless of activity (0 = idle-only)."),
     ] = 0,
+    lease_token: Annotated[str, Field(description="Only needed to re-acquire a lease you already hold: pass the lease_token returned by the original acquire(). Knowing holder_name is not enough.")] = "",
     ctx: Context = None,
 ) -> dict:
-    """Claim exclusive use of an iOS device. Enforced per MCP session: only the acquiring session may use the device; your calls auto-renew it. Re-acquire to re-bind after a reconnect."""
+    """Claim exclusive use of an iOS device. Returns the lease_token required on every device-touching call while held (lease is token-bound, not session-bound; the token survives reconnects)."""
     udid = _resolve_device(device, _get_session_default(ctx))
-    r = _state_registry.acquire(udid, holder_name, ctx_session_id(ctx), ttl_s=int(ttl_s))
+    r = _state_registry.acquire(
+        udid, holder_name, ctx_session_id(ctx), ttl_s=int(ttl_s), lease_token=lease_token
+    )
     r["device"] = udid
     return r
 
@@ -398,11 +417,14 @@ def acquire(
 def release(
     device: Annotated[str | None, Field(description="udid or alias")] = None,
     holder_name: Annotated[str, Field(description="Must match acquire's holder_name")] = "anonymous",
+    lease_token: Annotated[str, Field(description="The lease_token returned by acquire()")] = "",
     ctx: Context = None,
 ) -> dict:
-    """Release the exclusive-use claim. Only the current holder can release."""
+    """Release the exclusive-use claim. Requires the lease_token returned by acquire()."""
     udid = _resolve_device(device, _get_session_default(ctx))
-    r = _state_registry.release(udid, holder_name, ctx_session_id(ctx))
+    r = _state_registry.release(
+        udid, holder_name, ctx_session_id(ctx), lease_token=lease_token
+    )
     r["device"] = udid
     return r
 

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Two-session smoke test for the enforced, session-bound device lease.
+"""Two-session smoke test for the enforced, lease-token-bound device lease.
 
 Runs against a *running* device server (streamable-http) and proves:
 
-1. A acquires; B's `acquire` is refused with A as `current_holder`;
-2. B's core tool call is refused with ``{ok: false, reason: "device_leased"}``;
-3. A's core call works and **auto-renews** the lease (``last_used_at`` 前进；
-   不能用 `idle_seconds == 0`——慢调用返回后 idle 必然大于 0);
-4. B's *capability* tool call (e.g. ``human_dom_status`` / ``browser_status``) is
+1. A acquires and receives `lease_token`; B's `acquire` is refused with A as `current_holder`;
+2. B's `acquire(holder_name=A)` without the token is also refused (holder_name is not a credential);
+3. B's core tool call is refused with ``{ok: false, reason: "device_leased", lease_token_required: true}``;
+4. A's core call **with `lease_token`** works and **auto-renews** the lease
+   (``last_used_at`` 前进；不能用 `idle_seconds == 0`——慢调用返回后 idle 必然大于 0);
+5. B's *capability* tool call (e.g. ``human_dom_status`` / ``browser_status``) is
    refused too — capabilities are gated and renew through the same path;
-5. A's release frees the device for B immediately.
+6. A's release **with the token** frees the device for B immediately.
 
 Read-only by design: only ``get_screen_size`` / ``get_status`` and one light
 capability tool are called; nothing is tapped, typed or launched.
@@ -107,7 +108,17 @@ async def run_checks(
         results.append({"check": name, "ok": bool(ok), "detail": detail})
 
     acquired = await call_a("acquire", holder_name=holder_a)
-    check("A acquire", acquired.get("acquired") is True, acquired)
+    token_a = acquired.get("lease_token") or ""
+    check("A acquire", acquired.get("acquired") is True and bool(token_a), acquired)
+
+    # Knowing holder_name (even on the shared MCP session) must not steal the lease.
+    stolen = await call_b("acquire", holder_name=holder_a)
+    check(
+        "B acquire with same holder_name refused without token",
+        stolen.get("acquired") is False and stolen.get("current_holder") == holder_a
+        and stolen.get("lease_token_required") is True,
+        stolen,
+    )
 
     refused = await call_b("acquire", holder_name=holder_b)
     check(
@@ -117,10 +128,10 @@ async def run_checks(
     )
 
     denied = await call_b("get_screen_size")
-    check("B core tool denied", _denied(denied), denied)
+    check("B core tool denied", _denied(denied) and denied.get("lease_token_required") is True, denied)
 
     renew_baseline = (await call_a("get_status")).get("last_used_at")
-    allowed = await call_a("get_screen_size")
+    allowed = await call_a("get_screen_size", lease_token=token_a)
     check("A core tool allowed", "width" in allowed and "height" in allowed, allowed)
 
     status_a = await call_a("get_status")
@@ -133,7 +144,7 @@ async def run_checks(
         check(f"B capability tool denied ({capability_tool})", _denied(denied_cap), denied_cap)
 
         renew_baseline_b = (await call_a("get_status")).get("last_used_at")
-        allowed_cap = await call_a(capability_tool)
+        allowed_cap = await call_a(capability_tool, lease_token=token_a)
         check(f"A capability tool allowed ({capability_tool})", not _denied(allowed_cap), {"ok": allowed_cap.get("ok")})
 
         status_cap = await call_a("get_status")
@@ -143,16 +154,17 @@ async def run_checks(
     else:
         check("capability-tool assertions", True, "skipped: no gated capability tool on this platform")
 
-    released = await call_a("release", holder_name=holder_a)
+    released = await call_a("release", holder_name=holder_a, lease_token=token_a)
     check("A release", released.get("released") is True, released)
 
     after = await call_b("get_screen_size")
     check("B allowed after release", "width" in after and "height" in after, after)
 
     b_acquired = await call_b("acquire", holder_name=holder_b)
-    check("B acquire after release", b_acquired.get("acquired") is True, b_acquired)
+    token_b = b_acquired.get("lease_token") or ""
+    check("B acquire after release", b_acquired.get("acquired") is True and bool(token_b), b_acquired)
 
-    b_released = await call_b("release", holder_name=holder_b)
+    b_released = await call_b("release", holder_name=holder_b, lease_token=token_b)
     check("B cleanup release", b_released.get("released") is True, b_released)
 
     return results

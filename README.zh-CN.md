@@ -17,7 +17,9 @@
 > uvx --from "git+https://github.com/metahub-tech/agent-fleet@v0.8.14-alpha#subdirectory=cli" agent-fleet setup
 > ```
 >
-> **不想自己装、要把这件事交给 agent？** 把 [`docs/install-for-agents.md`](docs/install-for-agents.md) 给它——那是一份确定性的执行手册：装 MCP server、把 skill（`using-win` / `using-human-dom` / …）装进 agent 自己的技能目录、打通 human-browser 的 DOM 扩展，最后只把 4 件「只有人能做」的事交还给你（系统权限、ADB 授权、iOS 签名、Tailscale 登录）。
+> **装 skill 是安装的一部分：** 每个装好的设备角色都必须把 `using-*` skill（入口路由 `using-agent-fleet` + 平台/能力 skill）放进调用方 agent 自己的技能目录。只装 MCP server 不算安装完成；强制规范与验证判据见 [`docs/install-for-agents.md` §S3](docs/install-for-agents.md#s3--装-skill让未来的你会用这台设备)。
+>
+> **不想自己装、要把这件事交给 agent？** 把 [`docs/install-for-agents.md`](docs/install-for-agents.md) 给它——那是一份确定性的执行手册：装 MCP server、把 skill（入口路由 `using-agent-fleet` + `using-win` / `using-human-dom` / …）装进 agent 自己的技能目录、打通 human-browser 的 DOM 扩展，最后只把 4 件「只有人能做」的事交还给你（系统权限、ADB 授权、iOS 签名、Tailscale 登录）。
 
 ## 是什么
 

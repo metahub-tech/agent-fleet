@@ -121,7 +121,7 @@ win-device  [http]  connected
 | Android v0.7+ | `acquire` | `release` | `get_status` |
 | iOS v0.8+ | `acquire` | `release` | `get_status` |
 
-租约是**强制**的，并绑定到 MCP session：有持有者时只有持有它的 session 能操作设备，其它 session 会收到 `{ok: false, reason: "device_leased", auto_release_in_seconds, ...}`；每次设备调用自动续租，**10 分钟无任何设备调用**才自动 release。详见各平台 setup 文档的状态管理章节。
+租约是**强制**的，并绑定到 `acquire` 返回的 **`lease_token`**（不是 MCP session）：租约存续期间每个设备调用（含 browser / vision / human_dom 和 `release`）都要传 `lease_token=<token>`；缺失/错误 token、仅同名 `holder_name`、或共享同一个 MCP session 都会被拒绝 `{ok: false, reason: "device_leased", lease_token_required: true, auto_release_in_seconds, ...}`。每次带 token 的设备调用自动续租，**10 分钟无任何设备调用**才自动 release；token 跨 MCP 重连仍有效。详见各平台 setup 文档的状态管理章节。
 
 ### 3.4 一行命令装 MCP + skill
 
@@ -132,7 +132,7 @@ python3 scripts/install-agent-side.py --platform mac-device --hostname <DEVICE_H
 # 也支持 --platform win-device
 ```
 
-会自动备份 `~/.claude.json` → 把 mcpServers 条目 merge 进去 → 把 `platforms/<name>/skills/using-<name>` 软链到 `~/.claude/skills/`。幂等，重复跑无害。详见 [`install-pattern.md`](install-pattern.md)。
+会自动备份 `~/.claude.json` → 把 mcpServers 条目 merge 进去 → 把 `platforms/common/skills/using-agent-fleet`（入口路由）和 `platforms/<name>/skills/using-<name>` 软链到 `~/.claude/skills/`。幂等，重复跑无害。**装 MCP 必须同一轮把 skill 也装进 agent 技能目录**（只装 MCP 不算完成），完整规范与验证判据见 [`install-for-agents.md` S3](install-for-agents.md#s3--装-skill让未来的你会用这台设备)。详见 [`install-pattern.md`](install-pattern.md)。
 
 ### 3.5 调一个工具
 

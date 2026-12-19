@@ -36,23 +36,25 @@ class TestAcquire:
     def test_fresh_acquire_returns_acquired_true(self):
         reg = DeviceStateRegistry()
         result = reg.acquire("serial-1", "alice")
-        assert result == {"acquired": True, "holder": "alice"}
+        assert result["acquired"] is True and result["holder"] == "alice"
+        assert isinstance(result.get("lease_token"), str) and result["lease_token"]
+        assert result.get("lease_token_required") is True
 
     def test_same_name_reacquire_returns_already_yours(self):
         clock = _ManualClock(0)
         reg = DeviceStateRegistry(clock=clock)
-        reg.acquire("serial-1", "alice")
+        tok = reg.acquire("serial-1", "alice")["lease_token"]
         clock.advance(5)
-        result = reg.acquire("serial-1", "alice")
+        result = reg.acquire("serial-1", "alice", lease_token=tok)
         assert result["acquired"] is True
         assert result.get("note") == "already yours"
 
     def test_same_name_reacquire_refreshes_last_used_at(self):
         clock = _ManualClock(0)
         reg = DeviceStateRegistry(clock=clock)
-        reg.acquire("serial-1", "alice")
+        tok = reg.acquire("serial-1", "alice")["lease_token"]
         clock.advance(30)
-        reg.acquire("serial-1", "alice")
+        reg.acquire("serial-1", "alice", lease_token=tok)
         s = reg.status("serial-1")
         # last_used_at should reflect the second acquire time (t=30)
         assert s["idle_seconds"] == 0
@@ -118,9 +120,9 @@ class TestRelease:
     def test_release_correct_holder_returns_released_true(self):
         clock = _ManualClock(0)
         reg = DeviceStateRegistry(clock=clock)
-        reg.acquire("serial-1", "alice")
+        tok = reg.acquire("serial-1", "alice")["lease_token"]
         clock.advance(7)
-        result = reg.release("serial-1", "alice")
+        result = reg.release("serial-1", "alice", lease_token=tok)
         assert result["released"] is True
         assert result["held_for_seconds"] == 7
 
@@ -230,9 +232,9 @@ class TestPerDeviceIsolation:
 
     def test_release_a_leaves_b_intact(self):
         reg = DeviceStateRegistry()
-        reg.acquire("serial-A", "alice")
+        tok_a = reg.acquire("serial-A", "alice")["lease_token"]
         reg.acquire("serial-B", "bob")
-        reg.release("serial-A", "alice")
+        reg.release("serial-A", "alice", lease_token=tok_a)
         s = reg.status("serial-B")
         assert s["in_use"] is True
         assert s["holder"] == "bob"
@@ -386,9 +388,9 @@ def test_acquire_with_ttl_expires_even_when_active():
     """ttl 是硬上限：调用再频繁，到点也必须释放（否则短租约形同虚设）。"""
     clock = _ManualClock()
     reg = DeviceStateRegistry(clock=clock)
-    reg.acquire("s1", "agent-A", "sess-a", ttl_s=60)
+    token = reg.acquire("s1", "agent-A", "sess-a", ttl_s=60)["lease_token"]
     clock.t += 30
-    assert reg.guard("s1", "sess-a")["leased"] is True   # 中途活动续 idle，租约仍在
+    assert reg.guard("s1", "sess-a", lease_token=token)["leased"] is True   # 中途活动续 idle，租约仍在
     clock.t += 31                                        # 累计 61s > ttl
     # ttl 到点后**租约消失 = 设备变空闲**（guard 允许任何会话使用，但不再是 A 独占）
     assert reg.guard("s1", "sess-a").get("leased") is False
@@ -398,6 +400,6 @@ def test_acquire_with_ttl_expires_even_when_active():
 def test_ttl_zero_keeps_idle_semantics():
     clock = _ManualClock()
     reg = DeviceStateRegistry(clock=clock)
-    reg.acquire("s1", "agent-A", "sess-a")
+    token = reg.acquire("s1", "agent-A", "sess-a")["lease_token"]
     clock.t += 120
-    assert reg.guard("s1", "sess-a")["leased"] is True   # 无 ttl 时只受 idle 约束（10 分钟）
+    assert reg.guard("s1", "sess-a", lease_token=token)["leased"] is True   # 无 ttl 时只受 idle 约束（10 分钟）

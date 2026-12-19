@@ -188,16 +188,18 @@ python3 platforms/android/scripts/setup_aliases.py
 
 ```python
 # 会话 A
-acquire(device="samsung-galaxy-s23", holder_name="agent-A")
-take_screenshot(device="samsung-galaxy-s23")
-tap(x=540, y=1170, device="samsung-galaxy-s23")
-release(device="samsung-galaxy-s23", holder_name="agent-A")
+acquire(device="samsung-galaxy-s23", holder_name="agent-A")   # → 返回 lease_token
+take_screenshot(device="samsung-galaxy-s23", lease_token=...)
+tap(x=540, y=1170, device="samsung-galaxy-s23", lease_token=...)
+release(device="samsung-galaxy-s23", holder_name="agent-A", lease_token=...)
 
 # 会话 B（同时进行）
-acquire(device="pixel-8-emulator", holder_name="agent-B")
-take_screenshot(device="pixel-8-emulator")
-release(device="pixel-8-emulator", holder_name="agent-B")
+acquire(device="pixel-8-emulator", holder_name="agent-B")     # → 返回 lease_token
+take_screenshot(device="pixel-8-emulator", lease_token=...)
+release(device="pixel-8-emulator", holder_name="agent-B", lease_token=...)
 ```
+
+租约在每台设备上独立生效，绑定 `acquire` 返回的 `lease_token`（不是 MCP session / holder_name）；租约存续期间每个设备调用都要带 token，缺/错 token 返回 `device_leased` + `lease_token_required: true`，每次带 token 调用自动续租，token 跨 MCP 重连有效。
 
 ### 注意事项
 

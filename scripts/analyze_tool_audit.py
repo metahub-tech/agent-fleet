@@ -172,11 +172,11 @@ def session_sequences(records: list[dict]) -> list[dict]:
 
     为什么需要它：**调用次数**只能说明"哪个工具热"，决定不了能不能拆端点。
     拆端点的真实代价是**一次任务跨了多少个工具、其中多少依赖同一份会话态**
-    （lease 绑定 MCP session、剪贴板是全局资源、前台窗口只有一份）。所以要看序列。
+    （租约/会话态按进程隔离、剪贴板是全局资源、前台窗口只有一份）。所以要看序列。
 
     返回 ``[{"session": id, "tools": [...], "groups": {组: 次数}, "coupled": bool}]``；
     ``coupled=True`` 表示该会话同时用到 ≥2 个候选端点组的工具——拆了就要跨端点，
-    而跨端点意味着换 MCP session（lease 会认成另一个持有者）。
+    而跨端点/多进程可能各自一套租约与会话态。
     """
     by_session: dict[str, list[dict]] = {}
     for rec in records:
@@ -437,7 +437,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 more = f" …(+{len(seq['tools']) - 12})" if len(seq["tools"]) > 12 else ""
                 print(f"  [{seq['session']}] {len(seq['tools']):3d} calls{flag}: {shown}{more}")
             print("\n读法：单个会话内频繁跨组 ⇒ 拆端点会把它拆成多次连接，"
-                  "而 lease 绑定 MCP session、剪贴板/前台窗口只有一份 —— 这类任务不适合拆。")
+                  "而租约/会话态按进程隔离、剪贴板/前台窗口只有一份 —— 这类任务不适合拆。")
 
     if args.profiles:
         wanted = [p.strip() for p in args.profiles.split(",") if p.strip()]

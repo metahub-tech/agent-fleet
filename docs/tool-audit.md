@@ -237,7 +237,7 @@ python3 scripts/analyze_tool_audit.py --days 7 --sessions 10
 
 | 跨端点会分裂的东西 | 后果 |
 |---|---|
-| **MCP session** | 租约（`LeaseGate`）是**按 session 绑定**的：在 `/ops/mcp` acquire、再去 `/gui/mcp` 调用，会被认成"另一个会话"⇒ `device_leased` |
+| **租约 token** | 租约（`LeaseGate`）绑定 `acquire` 返回的 `lease_token`（不是 MCP session）：同一进程内多端点共享 `_state_registry` 时 token 跨端点有效；多进程/多端口各自一套 registry，token 不互通 ⇒ 另一端点会 `device_leased` |
 | 剪贴板 | 系统级全局资源，跨端点仍共享（这条反而没问题） |
 | 前台窗口 / Chrome 焦点 | 系统级共享，但**操作顺序**会被打断：拆开后无法保证"先切前台再粘贴"在同一会话里 |
 
@@ -247,9 +247,9 @@ python3 scripts/analyze_tool_audit.py --days 7 --sessions 10
 
 所以拆之前至少量两件事：**典型任务跨几个工具**、**其中多少依赖同一份会话态**。
 
-> 端点拆分的可行性、三条硬约束（租约按 session 绑定 / `list_capabilities` 会说谎 /
+> 端点拆分的可行性、三条硬约束（租约/会话态按进程隔离、`list_capabilities` 会说谎、
 > 操作顺序无法跨端点保证）见 [`docs/mcp-endpoints-design.md`](mcp-endpoints-design.md)——
-> 那里有 2026-11-28 的本地 spike 实测结果。
+> 那里有 2026-11-28 的本地 spike 实测结果。（租约现已由 MCP session 改为 `lease_token` 绑定，见 2026-12-19 修复。）
 
 ## 已知局限
 

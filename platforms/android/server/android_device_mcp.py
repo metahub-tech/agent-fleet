@@ -384,6 +384,19 @@ def _resolve_device(
 #               FASTMCP SERVER + INSTRUCTIONS
 # ============================================================
 
+_SKILL_POINTER = (
+    "agent-fleet: before the first device operation call list_capabilities(), then "
+    "load the `using-agent-fleet` skill (entry router) and the platform/capability "
+    "skills it names (using-android, using-human-browser, using-human-dom, "
+    "using-vision, using-fleet-browser). If the skill is missing, install it with "
+    "`python3 scripts/install_skills.py --platform android-device` from the "
+    "agent-fleet repo and restart the session (docs/install-for-agents.md S3). "
+    "Key rules: real accounts use human_browser + human_dom (never agent_browser); "
+    "prefer accessibility/DOM before OCR before screenshots; confirm the foreground "
+    "window and the device lease before acting."
+)
+
+
 def _build_instructions() -> str:
     """One-shot snapshot of detected devices for the FastMCP initialize handshake.
 
@@ -403,6 +416,7 @@ def _build_instructions() -> str:
             "No devices currently attached. Plug a phone via USB and accept the "
             "'Allow USB debugging' prompt (or pair via Wireless Debugging), then "
             "call list_devices() to discover them."
+            + "\n\n" + _SKILL_POINTER
         )
 
     if len(detected) == 1:
@@ -414,6 +428,7 @@ def _build_instructions() -> str:
             f"\n"
             f"Only one device is attached, so tools auto-route to it — you can "
             f"omit the `device` parameter. Call list_devices() to refresh."
+            + "\n\n" + _SKILL_POINTER
         )
 
     lines = [f"Android MCP bridge (multi-device). {len(detected)} devices attached:"]
@@ -430,6 +445,8 @@ def _build_instructions() -> str:
         "for THIS session — subsequent tool calls without `device` will route there."
     )
     lines.append("Use list_devices() to refresh the live list at any time.")
+    lines.append("")
+    lines.append(_SKILL_POINTER)
     return "\n".join(lines)
 
 
@@ -457,11 +474,19 @@ def acquire(
         Field(description="Optional short lease: expire this many seconds after acquire, "
                           "regardless of activity (0 = idle-only)."),
     ] = 0,
+    lease_token: Annotated[
+        str,
+        Field(description="Only needed to re-acquire a lease you already hold: pass the "
+                          "lease_token returned by the original acquire(). Knowing "
+                          "holder_name is not enough."),
+    ] = "",
     ctx: Context = None,
 ) -> dict:
-    """Claim exclusive use of an Android device. Enforced per MCP session: only the acquiring session may use the device; your calls auto-renew it. Re-acquire to re-bind after a reconnect."""
+    """Claim exclusive use of an Android device. Returns the lease_token required on every device-touching call while held (lease is token-bound, not session-bound; the token survives reconnects)."""
     serial = _resolve_device(device, _get_session_default(ctx))
-    result = _state_registry.acquire(serial, holder_name, ctx_session_id(ctx), ttl_s=int(ttl_s))
+    result = _state_registry.acquire(
+        serial, holder_name, ctx_session_id(ctx), ttl_s=int(ttl_s), lease_token=lease_token
+    )
     result["device"] = serial
     return result
 
@@ -476,11 +501,17 @@ def release(
         str,
         Field(description="Must match the name used in acquire"),
     ] = "anonymous",
+    lease_token: Annotated[
+        str,
+        Field(description="The lease_token returned by acquire()"),
+    ] = "",
     ctx: Context = None,
 ) -> dict:
-    """Release the exclusive-use claim. Only the current holder can release."""
+    """Release the exclusive-use claim. Requires the lease_token returned by acquire()."""
     serial = _resolve_device(device, _get_session_default(ctx))
-    result = _state_registry.release(serial, holder_name, ctx_session_id(ctx))
+    result = _state_registry.release(
+        serial, holder_name, ctx_session_id(ctx), lease_token=lease_token
+    )
     result["device"] = serial
     return result
 

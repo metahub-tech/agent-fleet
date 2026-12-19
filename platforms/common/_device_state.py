@@ -1,15 +1,24 @@
-"""Per-device holder registry with session-bound, enforced leases — thread-safe, no IO.
+"""Per-device holder registry with enforced, lease-token-bound leases — thread-safe, no IO.
 
 Semantics (enforced by `_lease_gate.LeaseGate` on every device-touching tool):
 
-* a device with **no holder** is free — any session may use it;
-* once a session acquires a lease, **only that session** may use the device;
-  other sessions get a structured denial instead of silently sharing the mouse;
+* a device with **no holder** is free — any caller may use it without a token;
+* once a holder acquires a lease, it gets a secret ``lease_token``; **every
+  device-touching call must present that token** while the lease is held
+  (``acquire`` / ``release`` too). The token — not the MCP transport session —
+  is the caller identity, so multiple agents sharing one MCP connection (e.g.
+  DSH's single MCP client) can no longer use each other's lease; a missing or
+  wrong token is denied, never fail-open;
+* the MCP session id is recorded only as a diagnostic (``holder_session_hash``
+  in status / audit), never as authorization; reconnecting keeps the token
+  valid, and knowing ``holder_name`` alone never grants or releases the lease;
 * every allowed call refreshes ``last_used_at`` (**auto-renew**), including
   capability tools such as browser / human_dom / vision;
 * 10 idle minutes release the lease lazily (no background thread).
 """
+import hashlib
 import os
+import secrets
 import sys
 import threading
 from dataclasses import dataclass
@@ -19,12 +28,32 @@ from typing import Callable, Optional
 IDLE_TIMEOUT = timedelta(minutes=10)
 
 
+def _new_lease_token() -> str:
+    """Opaque, unguessable caller token (never derived from holder_name/session)."""
+    return secrets.token_urlsafe(18)
+
+
+def _token_matches(expected: str, supplied: Optional[str]) -> bool:
+    """Constant-time token comparison; missing/non-string/empty never matches."""
+    if not expected or not isinstance(supplied, str) or not supplied:
+        return False
+    return secrets.compare_digest(expected.encode("utf-8"), supplied.encode("utf-8"))
+
+
+def _session_fingerprint(session_id: Optional[str]) -> Optional[str]:
+    """Short non-reversible session fingerprint for status/audit (never a credential)."""
+    if not session_id:
+        return None
+    return hashlib.sha256(str(session_id).encode("utf-8")).hexdigest()[:8]
+
+
 @dataclass(frozen=True)
 class Holder:
     name: str
     acquired_at: datetime
     last_used_at: datetime
-    session_id: Optional[str] = None   # MCP session that acquired it (enforcement key)
+    lease_token: str = ""               # secret token required for every call while held
+    session_id: Optional[str] = None    # MCP transport session (diagnostic only; not authorization)
     expires_at: Optional[datetime] = None   # ttl 硬上限（None=只受 idle 超时约束）
 
 
@@ -81,12 +110,17 @@ class DeviceStateRegistry:
     # ------------------------------------------------------------------
 
     def acquire(self, serial: str, holder_name: str, session_id: Optional[str] = None,
-                ttl_s: int = 0) -> dict:
-        """Try to claim `serial` for `holder_name` (bound to `session_id` when given).
+                ttl_s: int = 0, lease_token: Optional[str] = None) -> dict:
+        """Try to claim `serial` for `holder_name`.
 
-        Re-acquiring with the same holder name is idempotent and **re-binds** the
-        lease to the caller's session, so an agent that reconnected (new MCP
-        session) recovers its own lease instead of being locked out.
+        On success returns the secret ``lease_token``; the caller must present it
+        as ``lease_token`` on **every** device-touching tool call while the lease
+        is held (including ``release`` and re-``acquire``).
+
+        Re-acquiring with the same holder name **requires the existing token** and
+        is idempotent (keeps the token, renews idle/ttl). Knowing ``holder_name``
+        alone — or sharing the same MCP session — never lets another agent re-bind
+        or steal the lease; a missing/wrong token is refused.
 
         `ttl_s` 给"短租约"：>0 时租约在 `acquired_at + ttl_s` **硬过期**（不管有没有活动）。
         用途：连续多步操作（导航→滚动→点击）被别的 agent 抢断就前功尽弃；拿 60–120s 独占
@@ -94,32 +128,53 @@ class DeviceStateRegistry:
         """
         if not serial:
             raise ValueError("serial must not be empty")
+        supplied = lease_token if isinstance(lease_token, str) else ""
         with self._lock:
             self._maybe_expire_locked(serial)
             now = self._now()
             existing = self._holders.get(serial)
             if existing is None:
+                token = _new_lease_token()
                 self._holders[serial] = Holder(
                     name=holder_name,
                     acquired_at=now,
                     last_used_at=now,
+                    lease_token=token,
                     session_id=session_id,
                     expires_at=(now + timedelta(seconds=int(ttl_s))) if ttl_s else None,
                 )
-                out = {"acquired": True, "holder": holder_name}
+                out = {
+                    "acquired": True,
+                    "holder": holder_name,
+                    "lease_token": token,
+                    "lease_token_required": True,
+                    "note": "Keep this token private and pass lease_token=<token> on "
+                            "every device-touching tool call while you hold the lease.",
+                }
                 if ttl_s:
                     out["ttl_seconds"] = int(ttl_s)
                 return out
             if existing.name == holder_name:
-                # Re-use object replacement since Holder is frozen
+                if not supplied:
+                    return self._token_denial(existing, reason="lease_token_required")
+                if not _token_matches(existing.lease_token, supplied):
+                    return self._token_denial(existing, reason="invalid_lease_token")
+                # Same holder + valid token: idempotent, keep the same token.
                 self._holders[serial] = Holder(
                     name=existing.name,
                     acquired_at=existing.acquired_at,
                     last_used_at=now,
+                    lease_token=existing.lease_token,
                     session_id=session_id if session_id is not None else existing.session_id,
                     expires_at=(now + timedelta(seconds=int(ttl_s))) if ttl_s else existing.expires_at,
                 )
-                out = {"acquired": True, "holder": holder_name, "note": "already yours"}
+                out = {
+                    "acquired": True,
+                    "holder": holder_name,
+                    "lease_token": existing.lease_token,
+                    "lease_token_required": True,
+                    "note": "already yours",
+                }
                 if ttl_s:
                     out["ttl_seconds"] = int(ttl_s)
                 return out
@@ -132,13 +187,28 @@ class DeviceStateRegistry:
                 "auto_release_in_seconds": max(
                     0, int(self._idle_timeout.total_seconds()) - idle
                 ),
+                "lease_token_required": True,
             }
 
-    def release(self, serial: str, holder_name: str, session_id: Optional[str] = None) -> dict:
-        """Release the claim if held by `holder_name`.
+    @staticmethod
+    def _token_denial(holder: Holder, reason: str) -> dict:
+        """Refusal when a lease exists but the caller did not prove token ownership."""
+        return {
+            "acquired": False,
+            "reason": reason,
+            "current_holder": holder.name,
+            "lease_token_required": True,
+            "note": "The holder_name matches but the lease_token is missing or wrong. "
+                    "Knowing holder_name is not enough to re-acquire or release; "
+                    "use the token returned by the original acquire().",
+        }
 
-        When the lease is session-bound, a release from a **different** session is
-        refused (re-acquiring with the same name re-binds it first).
+    def release(self, serial: str, holder_name: str, session_id: Optional[str] = None,
+                lease_token: Optional[str] = None) -> dict:
+        """Release the claim if held by `holder_name` **and** the caller presents its token.
+
+        Neither `holder_name` alone nor sharing the MCP session is sufficient: the
+        lease is bound to the secret token returned by `acquire()`.
         """
         if not serial:
             raise ValueError("serial must not be empty")
@@ -153,28 +223,35 @@ class DeviceStateRegistry:
                     "you_provided": holder_name,
                     "note": "holder_name mismatch -- only the holder can release",
                 }
-            if (
-                session_id is not None
-                and existing.session_id is not None
-                and existing.session_id != session_id
-            ):
+            if not isinstance(lease_token, str) or not lease_token:
                 return {
                     "released": False,
-                    "reason": "session_mismatch",
-                    "holder": existing.name,
-                    "note": "lease is bound to another session -- call acquire again to re-bind, then release",
+                    "reason": "lease_token_required",
+                    "current_holder": existing.name,
+                    "lease_token_required": True,
+                    "note": "release requires the lease_token returned by acquire()",
+                }
+            if not _token_matches(existing.lease_token, lease_token):
+                return {
+                    "released": False,
+                    "reason": "invalid_lease_token",
+                    "current_holder": existing.name,
+                    "lease_token_required": True,
+                    "note": "lease_token does not match the current holder",
                 }
             held = int((self._now() - existing.acquired_at).total_seconds())
             del self._holders[serial]
             return {"released": True, "held_for_seconds": held}
 
-    def guard(self, serial: str, session_id: Optional[str]) -> dict:
+    def guard(self, serial: str, session_id: Optional[str] = None,
+              lease_token: Optional[str] = None) -> dict:
         """Enforced access check + auto-renew, called before every device-touching tool.
 
-        Returns ``{"ok": True, ...}`` and refreshes ``last_used_at`` when the call
-        may proceed. Returns ``{"ok": False, ...}`` with the back-off information
-        when another session holds the lease. A free (or idle-expired) device is
-        allowed but is **not** auto-acquired: claiming stays explicit.
+        A free device allows anyone (no token needed). While a lease is held, only
+        a caller presenting the holder's ``lease_token`` is allowed; the MCP
+        session id (shared by multiple agents in DSH) and ``holder_name`` are
+        **never** accepted as proof, and a missing token is denied (fail closed).
+        Allowed calls refresh ``last_used_at``; denied calls never renew.
         """
         if not serial:
             raise ValueError("serial must not be empty")
@@ -183,19 +260,19 @@ class DeviceStateRegistry:
             existing = self._holders.get(serial)
             if os.environ.get("FLEET_LEASE_DEBUG") == "1":
                 holder = existing.name if existing else None
-                bound = existing.session_id if existing else None
-                print(f"[lease] guard serial={serial} session={session_id} holder={holder} bound={bound}",
+                tok_fp = _session_fingerprint(lease_token) if lease_token else None
+                print(f"[lease] guard serial={serial} session={_session_fingerprint(session_id)} "
+                      f"holder={holder} token_fp={tok_fp}",
                       file=sys.stderr, flush=True)
             if existing is None:
                 return {"ok": True, "leased": False}
-            bound = existing.session_id
-            if bound is None or session_id is None or bound == session_id:
-                # legacy/unbound lease, or a session-less client: allow + renew
+            if _token_matches(existing.lease_token, lease_token):
                 self._holders[serial] = Holder(
                     name=existing.name,
                     acquired_at=existing.acquired_at,
                     last_used_at=self._now(),
-                    session_id=bound,
+                    lease_token=existing.lease_token,
+                    session_id=existing.session_id,
                     expires_at=existing.expires_at,   # **续租不得延长 ttl 硬上限**
                 )
                 return {"ok": True, "leased": True, "holder": existing.name, "renewed": True}
@@ -203,7 +280,9 @@ class DeviceStateRegistry:
             return {
                 "ok": False,
                 "leased": True,
+                "reason": "device_leased",
                 "current_holder": existing.name,
+                "lease_token_required": True,
                 "idle_seconds": idle,
                 "auto_release_in_seconds": max(
                     0, int(self._idle_timeout.total_seconds()) - idle
@@ -211,7 +290,7 @@ class DeviceStateRegistry:
             }
 
     def touch(self, serial: str) -> None:
-        """Refresh last_used_at if `serial` is held."""
+        """Refresh last_used_at if `serial` is held (called after the gate allowed the call)."""
         if not serial:
             raise ValueError("serial must not be empty")
         with self._lock:
@@ -222,14 +301,15 @@ class DeviceStateRegistry:
                     name=existing.name,
                     acquired_at=existing.acquired_at,
                     last_used_at=self._now(),
-                    # MUST preserve the binding: win/mac wrap every tool with @with_touch,
-                    # and dropping session_id here demoted the lease to "sessionless"
-                    # -> the gate then failed open for other sessions (found on canary).
+                    # MUST preserve both the token and session id; dropping either
+                    # used to demote the lease -> fail-open (found on canary).
+                    lease_token=existing.lease_token,
                     session_id=existing.session_id,
+                    expires_at=existing.expires_at,
                 )
 
     def status(self, serial: str) -> dict:
-        """Snapshot of holder state for `serial`."""
+        """Snapshot of holder state for `serial` (never exposes the lease token)."""
         if not serial:
             raise ValueError("serial must not be empty")
         with self._lock:
@@ -248,10 +328,13 @@ class DeviceStateRegistry:
                 "auto_release_in_seconds": max(
                     0, int(self._idle_timeout.total_seconds()) - idle
                 ),
+                "lease_token_required": True,
+                "lease_binding": "lease_token",
+                "holder_session_hash": _session_fingerprint(existing.session_id),
             }
 
     def all_status(self) -> dict[str, dict]:
-        """{serial: status_dict} for every currently-held device."""
+        """{serial: status_dict} for every currently-held device (tokens never exposed)."""
         with self._lock:
             self._expire_all_locked()
             result = {}
@@ -267,5 +350,8 @@ class DeviceStateRegistry:
                     "auto_release_in_seconds": max(
                         0, int(self._idle_timeout.total_seconds()) - idle
                     ),
+                    "lease_token_required": True,
+                    "lease_binding": "lease_token",
+                    "holder_session_hash": _session_fingerprint(h.session_id),
                 }
             return result

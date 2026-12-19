@@ -109,9 +109,10 @@ async def _run_lease_flow(url: str) -> dict:
         async with ClientSession(streams_a[0], streams_a[1]) as a:
             await a.initialize()
             a_acquire = await session_call(a, "acquire", {"holder_name": "integ-A"})
+            a_token = a_acquire.get("lease_token") or ""
             before = (await session_call(a, "get_status", {})).get("last_used_at")
             await asyncio.sleep(0.01)          # 让时间戳有机会前进
-            a_call = await session_call(a, "get_screen_size", {})
+            a_call = await session_call(a, "get_screen_size", {"lease_token": a_token})
             a_status = await session_call(a, "get_status", {})
 
             async with transport(url) as streams_b:
@@ -120,14 +121,19 @@ async def _run_lease_flow(url: str) -> dict:
                     b_acquire = await session_call(b, "acquire", {"holder_name": "integ-B"})
                     b_call = await session_call(b, "get_screen_size", {})
 
-            a_release = await session_call(a, "release", {"holder_name": "integ-A"})
+            a_release = await session_call(
+                a, "release", {"holder_name": "integ-A", "lease_token": a_token}
+            )
 
             async with transport(url) as streams_c:
                 async with ClientSession(streams_c[0], streams_c[1]) as c:
                     await c.initialize()
                     c_acquire = await session_call(c, "acquire", {"holder_name": "integ-C"})
-                    c_call = await session_call(c, "get_screen_size", {})
-                    await session_call(c, "release", {"holder_name": "integ-C"})
+                    c_token = c_acquire.get("lease_token") or ""
+                    c_call = await session_call(c, "get_screen_size", {"lease_token": c_token})
+                    await session_call(
+                        c, "release", {"holder_name": "integ-C", "lease_token": c_token}
+                    )
 
     return {
         "a_acquire": a_acquire, "a_call": a_call, "a_status": a_status,
@@ -141,18 +147,61 @@ def test_lease_is_enforced_across_sessions(server_url):
     out = asyncio.run(asyncio.wait_for(_run_lease_flow(server_url), timeout=60))
 
     assert out["a_acquire"].get("acquired") is True, out["a_acquire"]
+    assert isinstance(out["a_acquire"].get("lease_token"), str) and out["a_acquire"]["lease_token"], out["a_acquire"]
     assert "width" in out["a_call"] and "height" in out["a_call"], out["a_call"]
     assert out["a_status"].get("holder") == "integ-A", out["a_status"]
+    assert out["a_status"].get("lease_binding") == "lease_token", out["a_status"]
+    assert "lease_token" not in out["a_status"], out["a_status"]
 
     assert out["b_acquire"].get("acquired") is False, out["b_acquire"]
     assert out["b_acquire"].get("current_holder") == "integ-A", out["b_acquire"]
 
     assert out["b_call"].get("ok") is False, out["b_call"]
     assert out["b_call"].get("reason") == "device_leased", out["b_call"]
+    assert out["b_call"].get("lease_token_required") is True, out["b_call"]
 
     assert out["a_release"].get("released") is True, out["a_release"]
     assert out["c_acquire"].get("acquired") is True, out["c_acquire"]
     assert "width" in out["c_call"] and "height" in out["c_call"], out["c_call"]
+
+
+def test_shared_mcp_session_requires_lease_token(server_url):
+    """Report 2026-12-19: DSH shares one MCP session across agents. A second logical
+    caller on the SAME session must be denied without the lease_token; the token also
+    gets advertised in the gated tool schema and stripped before the tool body."""
+    async def flow(url):
+        from mcp import ClientSession
+
+        transport = _transport()
+        async with transport(url) as streams:
+            async with ClientSession(streams[0], streams[1]) as s:
+                await s.initialize()
+                tools = await s.list_tools()
+                schema_has_token = {}
+                for t in tools.tools:
+                    if t.name in ("get_screen_size", "acquire", "get_status"):
+                        schema = getattr(t, "inputSchema", None) or getattr(t, "input_schema", {}) or {}
+                        schema_has_token[t.name] = "lease_token" in (schema.get("properties") or {})
+                acquired = _payload(await s.call_tool("acquire", {"holder_name": "same-sess-A"}))
+                token = acquired.get("lease_token") or ""
+                # same MCP session, different logical caller without token
+                denied = _payload(await s.call_tool("get_screen_size", {}))
+                allowed = _payload(await s.call_tool("get_screen_size", {"lease_token": token}))
+                released = _payload(await s.call_tool(
+                    "release", {"holder_name": "same-sess-A", "lease_token": token}))
+                return acquired, schema_has_token, denied, allowed, released
+
+    acquired, schema_has_token, denied, allowed, released = asyncio.run(
+        asyncio.wait_for(flow(server_url), timeout=60))
+
+    assert acquired.get("acquired") is True and acquired.get("lease_token"), acquired
+    assert schema_has_token["get_screen_size"] is True, schema_has_token
+    assert schema_has_token["acquire"] is True, schema_has_token
+    assert schema_has_token["get_status"] is False, schema_has_token
+    assert denied.get("ok") is False and denied.get("reason") == "device_leased", denied
+    assert denied.get("lease_token_required") is True, denied
+    assert "width" in allowed and "height" in allowed, allowed
+    assert released.get("released") is True, released
 
 
 def test_discovery_and_structured_errors_over_mcp(server_url):

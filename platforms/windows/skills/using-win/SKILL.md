@@ -118,18 +118,18 @@ list_sessions()                                          # see all started_proce
 
 Don't use `start_search` to look up content of a single known file -- use `read_file` directly.
 
-### Multi-agent coordination (enforced, session-bound)
+### Multi-agent coordination (enforced, lease-token-bound)
 
-The lease is **enforced and bound to your MCP session**: once a session holds the device, other sessions' device calls are refused with `{ok: false, reason: "device_leased", current_holder, auto_release_in_seconds}`. `acquire` / `release` / `get_status` / discovery tools stay callable by anyone. In shared setups, follow this etiquette:
+The lease is **enforced and bound to the `lease_token` returned by `acquire`** (not to the MCP session): once a holder exists, device calls without the matching token are refused with `{ok: false, reason: "device_leased", current_holder, lease_token_required: true, auto_release_in_seconds}` — this holds even when multiple agents share one MCP connection (e.g. DSH multiplexes agents onto one session). `acquire` / `release` / `get_status` / discovery tools stay callable by anyone. In shared setups, follow this etiquette:
 
 ```
-get_status                                          # see who has it
-acquire(holder_name="agent-A")                      # claim
-... do work; each tool call refreshes idle timer ...
-release(holder_name="agent-A")                      # explicit release
+get_status                                                       # see who has it
+acquire(holder_name="agent-A")                                   # claim -> returns lease_token
+... do work; pass lease_token=<token> on EVERY device tool call ...
+release(holder_name="agent-A", lease_token=<token>)              # explicit release
 ```
 
-Holder auto-clears after **10 minutes** of no device activity; every allowed device call (including browser / vision / human_dom) renews it. Reconnected with a new MCP session? Re-run `acquire` with the same `holder_name` to re-bind. When nobody holds the device you can call tools without acquiring; acquire before a multi-step session so others back off.
+Holder auto-clears after **10 minutes** of no device activity; every allowed device call (including browser / vision / human_dom) renews it. The token is your identity, so it survives MCP reconnects — keep using it; to re-acquire yourself call `acquire(holder_name="agent-A", lease_token=<token>)`. Knowing `holder_name` or sharing the MCP session is never accepted as proof; a missing/wrong token is refused. When nobody holds the device you can call tools without acquiring; acquire before a multi-step session so others back off.
 
 ## Common failures and recovery
 

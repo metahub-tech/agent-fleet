@@ -12,7 +12,8 @@ What this does (idempotent):
        (Migrated from SSE in v0.4.x; streamable-http is more resilient to long
         tool calls and middle-box keepalive timeouts. Endpoint path is /mcp
         instead of /sse.)
-    4. Symlink ~/.claude/skills/using-{shortname} to platforms/{platform_dir}/skills/using-{shortname}.
+    4. Symlink ~/.claude/skills/using-agent-fleet (entry router, all roles) and
+       ~/.claude/skills/using-{shortname} to their repo skill directories.
     5. Print next steps.
 
 Safe to run multiple times -- reuses backup naming, overwrites existing entries
@@ -135,10 +136,14 @@ def main() -> None:
     # --- end ---
     args = parse_args()
     spec = PLATFORMS[args.platform]
-    skill_src = REPO_ROOT / "platforms" / spec["dir"] / "skills" / spec["skill"]
-    if not skill_src.is_dir():
-        sys.exit(f"ERROR: expected skill source at {skill_src} but it doesn't exist.\n"
-                 f"       Are you running from inside the agent-fleet repo?")
+    skill_sources = [
+        REPO_ROOT / "platforms" / "common" / "skills" / "using-agent-fleet",
+        REPO_ROOT / "platforms" / spec["dir"] / "skills" / spec["skill"],
+    ]
+    for skill_src in skill_sources:
+        if not skill_src.is_dir():
+            sys.exit(f"ERROR: expected skill source at {skill_src} but it doesn't exist.\n"
+                     f"       Are you running from inside the agent-fleet repo?")
     config_path = Path(args.config).expanduser()
     skills_dir = Path(args.skills_dir).expanduser()
     url = f"http://{args.hostname}:{spec['port']}/mcp"
@@ -149,7 +154,8 @@ def main() -> None:
     print(f"  hostname : {args.hostname}")
     print(f"  url      : {url}")
     print(f"  config   : {config_path}")
-    print(f"  skill    : {skill_src}  ->  {skills_dir / spec['skill']}")
+    for skill_src in skill_sources:
+        print(f"  skill    : {skill_src}  ->  {skills_dir / skill_src.name}")
     if args.dry_run:
         print(f"  mode     : DRY RUN (no changes will be written)")
     print()
@@ -168,9 +174,10 @@ def main() -> None:
     print(f"[2/3] mcpServers")
     print(merge_mcp_entry(config_path, args.platform, url, args.dry_run))
 
-    # 3. Skill symlink
-    print(f"[3/3] skill")
-    print(install_skill_symlink(skills_dir, spec["skill"], skill_src, args.dry_run))
+    # 3. Skill symlinks
+    print(f"[3/3] skills")
+    for skill_src in skill_sources:
+        print(install_skill_symlink(skills_dir, skill_src.name, skill_src, args.dry_run))
 
     print()
     print("=== done ===")
@@ -178,8 +185,9 @@ def main() -> None:
     print("Next steps:")
     print("  1. Restart your MCP client (Claude Code: /exit then reopen)")
     print(f"  2. Run /mcp -- you should see '{args.platform} [http] connected'")
-    print(f"  3. Skill 'using-{args.platform.replace('-gui', '')}' is now")
-    print(f"     auto-loaded by the client; ask the agent to drive the device.")
+    print(f"  3. Skills 'using-agent-fleet' and '{spec['skill']}' are now")
+    print("     auto-loaded by the client; ask the agent to load using-agent-fleet")
+    print("     first, then drive the device.")
     print()
     print("Trouble? See docs/install-pattern.md and docs/agent-host-setup.md § 4.")
 

@@ -2,6 +2,8 @@
 
 > 状态：**未实施**。本文只记录 2026-11-28 的一次本地 spike 结果与硬约束，
 > 供"是否拆端点 / 怎么拆"的决策使用。决策数据来自 `docs/tool-audit.md` 的调用审计。
+>
+> **2026-12-19 更新**：租约已改为绑定 `acquire` 返回的 `lease_token`（不再绑定 MCP session，也不能仅凭 `holder_name` 重绑）。下文 §1 的 spike 结果与方案表是当时实现的记录，保留作历史依据；同进程多端点共享 `_state_registry` 时 token 跨端点仍有效，跨进程仍需各自 `acquire`（token 不互通）。
 
 ## 动机
 

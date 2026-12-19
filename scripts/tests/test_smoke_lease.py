@@ -48,17 +48,16 @@ def test_denied_only_for_device_leased():
 # --------------------------------------------------------------------------- #
 
 class _FakeLease:
-    """Mirrors the enforced semantics: free -> anyone, held -> holder only, calls renew."""
+    """Mirrors enforced token-bound semantics: free -> anyone, held -> token holder only."""
 
     def __init__(self, capability=True):
         self.holder = None
+        self.token = None
         self.idle = 0
         self.tick = 0
         self.capability = capability
 
     def caller(self, name):
-        mine = {"holder": None}  # the holder_name this session acquired with
-
         async def call(tool, **kw):
             if tool == "list_capabilities":
                 tools = ["get_screen_size", "get_status", "acquire", "release"]
@@ -68,26 +67,34 @@ class _FakeLease:
                                          {"id": "human_dom", "tools": ["human_dom_status"]}]}
             if tool == "acquire":
                 who = kw.get("holder_name", name)
-                if self.holder in (None, who):
+                if self.holder is None:
                     self.holder = who
-                    mine["holder"] = who
-                    return {"acquired": True, "holder": who}
-                return {"acquired": False, "current_holder": self.holder}
+                    self.token = f"tok-{who}"
+                    return {"acquired": True, "holder": who, "lease_token": self.token,
+                            "lease_token_required": True}
+                if self.holder == who:
+                    if kw.get("lease_token") == self.token:
+                        return {"acquired": True, "holder": who, "lease_token": self.token}
+                    return {"acquired": False, "reason": "lease_token_required",
+                            "current_holder": self.holder, "lease_token_required": True}
+                return {"acquired": False, "current_holder": self.holder,
+                        "lease_token_required": True}
             if tool == "release":
-                if self.holder == kw.get("holder_name", name):
+                if self.holder == kw.get("holder_name", name) and kw.get("lease_token") == self.token:
                     self.holder = None
-                    mine["holder"] = None
+                    self.token = None
                     return {"released": True}
                 return {"released": False}
-            if self.holder not in (None, mine["holder"]):
-                return {"ok": False, "reason": "device_leased", "current_holder": self.holder}
+            if tool == "get_status":
+                return {"in_use": self.holder is not None, "idle_seconds": self.idle,
+                        "last_used_at": f"2026-11-27T20:52:{self.tick:02d}.000000+00:00"}
+            if self.holder is not None and kw.get("lease_token") != self.token:
+                return {"ok": False, "reason": "device_leased",
+                        "current_holder": self.holder, "lease_token_required": True}
             self.idle = 0
             self.tick += 1                      # 模拟 last_used_at 前进
             if tool == "get_screen_size":
                 return {"width": 1920, "height": 1080}
-            if tool == "get_status":
-                return {"in_use": self.holder is not None, "idle_seconds": self.idle,
-                        "last_used_at": f"2026-11-27T20:52:{self.tick:02d}.000000+00:00"}
             return {"ok": True, "tool": tool}
         return call
 
@@ -97,7 +104,7 @@ def test_run_checks_all_pass_with_capability():
     results = asyncio.run(smoke_lease.run_checks(srv.caller("A"), srv.caller("B"), "human_dom_status", "t"))
     failed = [r["check"] for r in results if not r["ok"]]
     assert not failed, failed
-    assert len(results) == 12
+    assert len(results) == 13
     assert srv.holder is None  # cleaned up
 
 
@@ -107,7 +114,7 @@ def test_run_checks_skips_capability_when_absent():
     names = [r["check"] for r in results]
     assert any("skipped" in r["detail"] for r in results if "capability-tool" in r["check"])
     assert not [r for r in results if not r["ok"]]
-    assert len(names) == 10
+    assert len(names) == 11
 
 
 def test_run_checks_detects_enforcement_regression():
@@ -162,7 +169,7 @@ def test_json_output_shape(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(smoke_lease, "_run", fake_run)
     assert smoke_lease.main(["--url", "http://x/mcp", "--json"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert out == {"passed": 12, "total": 12}
+    assert out == {"passed": 13, "total": 13}
 
 
 # --- MCP SDK 1.x/2.x 兼容（真机环境实测：2.x 的导出名带下划线）-------------

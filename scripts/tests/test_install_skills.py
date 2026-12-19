@@ -8,9 +8,10 @@ sys.path.insert(0, str(REPO / "scripts"))
 import install_skills  # noqa: E402
 
 
-def test_plan_for_win_includes_device_and_browser_skills():
+def test_plan_for_win_includes_router_device_and_browser_skills():
     names = [name for name, _ in install_skills.plan("win-device", with_agent_browser=False)]
-    assert names[0] == "using-win"
+    assert names[0] == "using-agent-fleet"
+    assert "using-win" in names
     assert "using-human-browser" in names
     assert "using-human-dom" in names
     assert "using-vision" in names
@@ -22,10 +23,16 @@ def test_plan_agent_browser_is_opt_in():
     assert "using-fleet-browser" in names
 
 
-def test_plan_for_mobile_is_device_skill_only():
+def test_plan_for_mobile_is_router_plus_device_skill():
     for platform, skill in (("android-device", "using-android"), ("ios-device", "using-ios")):
         names = [name for name, _ in install_skills.plan(platform, with_agent_browser=True)]
-        assert names == [skill]
+        assert names == ["using-agent-fleet", skill]
+
+
+def test_every_platform_plan_includes_entry_router():
+    for platform in install_skills.PLATFORMS:
+        names = [name for name, _ in install_skills.plan(platform, with_agent_browser=False)]
+        assert names[0] == "using-agent-fleet"
 
 
 def test_all_planned_sources_exist():

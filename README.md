@@ -17,7 +17,9 @@
 > uvx --from "git+https://github.com/metahub-tech/agent-fleet@v0.8.14-alpha#subdirectory=cli" agent-fleet setup
 > ```
 >
-> **Handing this to an agent instead of doing it yourself?** Give it [`docs/install-for-agents.md`](docs/install-for-agents.md) — a deterministic playbook that installs the MCP server, links the skills (`using-win` / `using-human-dom` / …) into the agent's own skill directory, provisions the human-browser DOM extension, and hands back only the four steps a human must do (OS permissions, ADB authorization, iOS signing, Tailscale login).
+> **Skill installation is part of installation:** every installed device role must also place the `using-*` skills (`using-agent-fleet` entry router + the platform/capability skills) into the calling agent's own skill directory. Only installing the MCP server does not count as a complete install; see the mandatory rules in [`docs/install-for-agents.md` §S3](docs/install-for-agents.md#s3--装-skill让未来的你会用这台设备).
+>
+> **Handing this to an agent instead of doing it yourself?** Give it [`docs/install-for-agents.md`](docs/install-for-agents.md) — a deterministic playbook that installs the MCP server, links the skills (`using-agent-fleet` entry router + `using-win` / `using-human-dom` / …) into the agent's own skill directory, provisions the human-browser DOM extension, and hands back only the four steps a human must do (OS permissions, ADB authorization, iOS signing, Tailscale login).
 
 ## What is it
 

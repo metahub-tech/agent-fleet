@@ -45,7 +45,7 @@
 | S0 探测 | agent | 环境事实 | 四项探测全有明确结论 |
 | S1 设备端安装 | agent（+人类授权） | 设备桥 MCP server 常驻 | 端口在听 + `/health` 返回 `ok` |
 | S2 自检 | agent | 工具清单 | `list_capabilities()` 返回 `core` 且工具数符合平台 |
-| S3 装 skill | agent | 技能目录里出现 2–4 个 skill | `--list` 与实际目录一致，agent 技能目录能看到 |
+| S3 装 skill | agent | 技能目录里出现 2–5 个 skill（首个是入口 `using-agent-fleet`） | `--list` 与实际目录一致，agent 技能目录能看到（**强制，与 MCP 同一轮完成**） |
 | S4 human_dom provisioning | agent（+重启） | 标记文件 + 扩展自动装入 profile | `list_capabilities` 里 human_dom = `enabled` |
 | S5 人类协作 | **人类** | 权限 / 授权 / 签名 | 各自验证命令通过 |
 | S6 交接 | agent | 一句话 + 下一步 | 人类知道「现在可以让我操作哪台设备」 |
@@ -156,13 +156,13 @@ GET http://127.0.0.1:8766/health      → {"status":"ok"}
 list_capabilities()  → {"capabilities":[{id:"core", status:"enabled", tools:[...]}, ...]}
 ```
 
-**4) 租约隔离验收（多 agent 场景必做，只读、12 项断言）**
+**4) 租约隔离验收（多 agent 场景必做，只读、13 项断言）**
 
 ```bash
 python scripts/smoke_lease.py --url http://host:8766/mcp      # 或 --host host --port 8766
 ```
 
-它开两个独立 MCP session 验证：B 抢不到租约 / B 的 core 工具被拒 / A 调用自动续租 / **B 的能力工具（human_dom_status 等）也被拒** / release 后 B 立即可用。
+它开两个独立 MCP session 验证：A `acquire` 返回 token / B 抢不到租约 / **B 用同名 holder_name 也抢不到（缺 token）** / B 的 core 工具被拒 / A 带 token 调用成功并自动续租 / **B 的能力工具（human_dom_status 等）也被拒** / A 带 token release 后 B 立即可用。同 session 的手工回归见 `platforms/tests/test_lease_integration.py` 的 `test_shared_mcp_session_requires_lease_token`。
 需要带 MCP client SDK 的解释器（server venv 或 `pip install mcp`）。
 
 **5) 能力原语验收（只读 A 组 + 零副作用探活）**
@@ -186,15 +186,27 @@ python3 scripts/smoke_devtools.py --url http://host:8766/mcp --profile ~/.fleet/
 
 ### 共享设备：租约是强制的
 
-- 多 agent 共用一台设备时，先 `acquire(holder_name="<你的名字>")`；租约**绑定你的 MCP session**。
-- 拿不到就说明别人持有：返回 `{ok:false, reason:"device_leased", current_holder, auto_release_in_seconds}` —— 等它过期、或让对方 `release`、或换一台设备。
-- 每次设备调用（**包括 browser / vision / human_dom**）都会自动续租；**10 分钟无设备调用**才释放。
-- 断线重连后 session 变了：用同一个 `holder_name` 再 `acquire` 一次即可重绑。
-- 没人持有时谁都能用（不会自动加锁）；`get_status` / `list_devices` / `list_capabilities` 永远可调用。
+- 多 agent 共用一台设备时，先 `acquire(holder_name="<你的名字>")`：返回 `lease_token`。租约**绑定这个 token，不是 MCP session**；租约存续期间每个设备工具调用都要传 `lease_token=<token>`（包括 browser / vision / human_dom 与 `release`）。
+- 拿不到就说明别人持有：返回 `{ok:false, reason:"device_leased", lease_token_required:true, current_holder, auto_release_in_seconds}` —— 若租约是你的就带 token 重试；否则等它过期、请持有者带 token release、或换一台设备。仅同名 `holder_name` 或共享 MCP session 不算证明。
+- 每次带 token 的设备调用（**包括 browser / vision / human_dom**）都会自动续租；**10 分钟无设备调用**才释放。
+- token 不随 MCP 重连失效（连接重建后继续用同一 token；重新 `acquire(holder_name=<your name>, lease_token=<token>)` 也只会续自己的租约）；token 丢失时不要猜，等 idle 过期。
+- 没人持有时谁都能用（不会自动加锁、无需 token）；`get_status` / `list_devices` / `list_capabilities` 永远可调用；`get_status` 里的 `holder_session_hash` 只是脱敏诊断，绝不暴露 token。
 
 ---
 
 ## S3 · 装 skill（让未来的你会用这台设备）
+
+### 安装规范（强制；与 MCP 配置同一轮完成）
+
+**只装 MCP、不装 skill = 安装未完成。** 任何安装路径（`agent-fleet setup` 交接物、`install-agent-side.py`、手工写 MCP 配置、远程执行的 agent）都必须把 skill 放进**调用方 agent 自己的技能目录**，并在交付/报告里写明已装哪些 skill：
+
+1. 每个已接入的设备角色至少要装 `using-agent-fleet`（入口路由，所有角色共用）+ 该角色的平台 skill（`using-win` / `using-mac` / `using-android` / `using-ios`）。
+2. win/mac 角色还要装 `using-human-browser`、`using-human-dom`、`using-vision`；`using-fleet-browser` 在启用 `agent_browser` 时加 `--with-agent-browser` 一并装。
+3. 目标目录按 agent harness 约定选择：Claude Code `~/.claude/skills/`，DeepSeek Harness `~/.dsh/skills/`（项目级 `<repo>/.dsh/skills/`），其它按各自文档。装完重启会话（DSH 会自动热加载）。
+4. 验证判据：agent 的技能目录能列出 `using-agent-fleet` 和对应平台/能力 skill（每个目录含 `SKILL.md`）。**没有验证前不要报告安装完成**；agent 首次操作设备前应先 `list_capabilities()` 并按返回的 `skill` 字段加载对应 skill。
+5. 若人类明确要求跳过 skill（如 `--no-skills`），在交付里明确标注「已跳过 skill 安装，agent 首次操作前仍需安装」，不要默认静默跳过。
+
+MCP server 的 `instructions=` 只在握手时提示 agent 去加载 `using-agent-fleet`，**不能替代把 skill 真正放进技能目录**。
 
 **如果你走的是 `agent-fleet setup` 向导**：装完 server、验完工具后，它**不猜你用的是哪个客户端**（harness 枚举不完），而是写一份交接物并在屏幕上提示：
 
@@ -209,10 +221,11 @@ python3 scripts/smoke_devtools.py --url http://host:8766/mcp --profile ~/.fleet/
 python3 scripts/install_skills.py --platform win-device     # 或 mac-device / android-device / ios-device
 ```
 
-它会安装（win/mac 是 4 个，android/ios 是 1 个）：
+它会安装（win/mac 默认 5 个，android/ios 默认 2 个，均含入口 skill `using-agent-fleet`）：
 
 | skill | 作用 | 适用 |
 |---|---|---|
+| `using-agent-fleet` | **入口 / 路由**：先 `list_capabilities`，按能力选最便宜可靠的通道（UIA → human_dom → OCR → 截图）、human_browser vs agent_browser、profile/租约；并指向下面各 skill | 全部（随 MCP 一并挂载） |
 | `using-win` / `using-mac` / `using-android` / `using-ios` | **设备使用规范**：坐标空间、权限、长任务、失败表 | 全部 |
 | `using-human-browser` | 真人身份浏览器：什么时候用、怎么不留下自动化痕迹 | win/mac |
 | `using-human-dom` | **DOM 扩展的启用两层模型 + 排错**（本手册 S4 的详细版） | win/mac |
@@ -235,6 +248,8 @@ python3 scripts/install_skills.py --platform win-device --with-agent-browser    
 ---
 
 ## S4 · human_dom provisioning（human_browser 的 DOM 层）
+
+> 操作前先加载 `using-agent-fleet`（路由）+ `using-human-dom`（本节的详细版）。
 
 ### 先理解架构（决定你该装什么）
 
@@ -316,7 +331,7 @@ human_dom_locate(query="Learn more", profile="~/.fleet/<account-id>")
 
 ```
 1) 这台机器现在是：<win-device|mac-device|android-device|ios-device>，监听 <host>:<port>/mcp
-2) 已装 skill：using-<x>（+ using-human-browser / using-human-dom / using-vision）
+2) 已装 skill：using-agent-fleet（入口）+ using-<x>（+ using-human-browser / using-human-dom / using-vision）
 3) human_dom：enabled（5 个工具）｜或 unavailable（原因：缺 marker / 缺 Chrome）｜或未启用（你不需要真人浏览器）
 4) 需要你做：<S5 里剩下的那一两件>；做完告诉我，我用 <验证命令> 复查
 ```

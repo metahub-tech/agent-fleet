@@ -342,13 +342,13 @@ tail -50 ~/agent-fleet/platforms/macos/logs/mac-device.log
 参见 [`platforms/macos/skills/using-mac/SKILL.md`](../../platforms/macos/skills/using-mac/SKILL.md)。基本流程：
 
 ```
-Agent A: get_status                      # 看是否空闲
-Agent A: acquire(holder_name="...")      # 声明
-Agent A: ... 干活 ...
-Agent A: release(holder_name="...")      # 显式释放
+Agent A: get_status                                              # 看是否空闲（不暴露 token）
+Agent A: acquire(holder_name="...")                              # 声明 → 返回 lease_token
+Agent A: ... 干活；每次设备调用传 lease_token=<token> ...
+Agent A: release(holder_name="...", lease_token=<token>)         # 显式释放
 ```
 
-10 分钟无活动自动 release。租约是**强制**的：有持有者时只有持有它的 MCP session 能调用设备工具，其它 session 收到 `device_leased` 拒绝；每次设备调用（含 browser / vision / human_dom）都会自动续租。
+10 分钟无活动自动 release。租约是**强制**的，绑定 `acquire` 返回的 **`lease_token`**（不是 MCP session）：有持有者时只有携带该 token 的设备调用放行，缺失/错误 token、仅同名 `holder_name`、或共享同一 MCP session 的另一个 agent 都会收到 `device_leased`（`lease_token_required: true`）拒绝；每次带 token 的设备调用（含 browser / vision / human_dom）自动续租，token 跨 MCP 重连有效。
 
 ---
 

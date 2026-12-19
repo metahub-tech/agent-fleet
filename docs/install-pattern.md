@@ -78,7 +78,9 @@ python3 scripts/install-agent-side.py --platform mac-device --hostname mac-test
      }
    }
    ```
-3. **建 skill 符号链接**：`~/.claude/skills/using-mac` → `platforms/macos/skills/using-mac`
+3. **建 skill 符号链接**：`~/.claude/skills/using-agent-fleet` → `platforms/common/skills/using-agent-fleet`（入口路由，所有平台共用）以及 `~/.claude/skills/using-mac` → `platforms/macos/skills/using-mac`
+
+> **强制规范：** 装 MCP 必须同一轮把 skill 装进调用方 agent 的技能目录（只装 MCP 不算完成）。完整规范、各 harness 目标目录与验证判据见 [`install-for-agents.md` S3](install-for-agents.md#s3--装-skill让未来的你会用这台设备)。
 
 幂等：同一命令重跑只报 "ok already exists"，不会破坏现有配置。
 
@@ -206,6 +208,6 @@ python3 scripts/install-agent-side.py --platform linux-device --hostname linux-t
 | `/mcp` 显示 connected 但调工具 hang | 设备端权限没批（macOS 辅助功能 / 屏幕录制；Windows 桌面会话锁屏）|
 | Tool 返回 "schema not loaded" | 重启 Claude Code；新加的 MCP server 必须在启动时被加载 |
 | Tool 都好，agent 不知道怎么用 | skill 没装上；运行 `ls -la ~/.claude/skills/`，应看到 `using-<name>` 软链 |
-| 工具被拒 `device_leased` | 设备租约是**强制**的（绑定 MCP session）：用 `get_<role>_status` 查持有者，等 `auto_release_in_seconds` 或让对方 release；自己重连后用同 `holder_name` 再 `acquire` 重绑 |
+| 工具被拒 `device_leased` | 设备租约是**强制**的（绑定 `acquire` 返回的 `lease_token`）：用 `get_<role>_status` 查持有者，等 `auto_release_in_seconds` 或让持有者带 token release；自己持有就传 `lease_token=<token>`（共享 MCP session 不豁免）；token 丢失等 idle 过期，同名 `holder_name` 不能重绑 |
 
 平台特定排错见对应 `docs/platforms/<name>.md § 7`。

@@ -112,13 +112,13 @@ Locator strategies: `class chain` (recommended), `xpath`, `predicate string`, `n
 ### Multi-agent coordination
 
 ```
-get_status()                                 # see current holder
-acquire(holder_name="agent-A")               # claim
-... do work ...
-release(holder_name="agent-A")               # explicit release
+get_status()                                                     # see current holder
+acquire(holder_name="agent-A")                                   # claim -> returns lease_token
+... do work; pass lease_token=<token> on EVERY device tool call ...
+release(holder_name="agent-A", lease_token=<token>)              # explicit release
 ```
 
-10-minute idle auto-release. The lease is **enforced and bound to your MCP session**: other sessions' device calls are refused with `device_leased`; every device call auto-renews it.
+10-minute idle auto-release. The lease is **enforced and bound to the `lease_token` returned by `acquire`** (not to the MCP session): device calls without the matching token are refused with `device_leased` (`lease_token_required: true`), even when agents share one MCP connection; every allowed call auto-renews it. The token survives reconnects; knowing `holder_name` is not proof.
 
 ### Multi-device: device param
 
@@ -136,7 +136,7 @@ Aliases are auto-derived from Apple's `ProductType` (e.g. `iPad15,7` → `apple-
 
 | Category | Tools | Notes |
 |---|---|---|
-| Device / session state | `acquire` / `release` / `get_status` | Per-device enforced holder lock (session-bound) |
+| Device / session state | `acquire` / `release` / `get_status` | Per-device enforced holder lock (lease-token-bound) |
 | Session default | `set_default_device` / `get_default_device` | MCP session-scoped sticky default |
 | Device list | `list_devices` | udid, alias, model, OS version, in_use |
 | Screen | `take_screenshot` / `get_screen_size` | Points (WDA coordinate space), PNG |

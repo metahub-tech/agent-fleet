@@ -108,7 +108,7 @@ human_browser_open(profile=P, activate=True)
 | 真账号 profile | `human_browser_open(url, profile="~/.fleet/<op-id>")` 用的是**同一个** profile 串 | 固定一个 profile，跨 run 复用登录；漏传会落到日常 Chrome |
 | human_dom 就绪 | `list_capabilities()` → `human_dom.status == "enabled"` | 建 `~/.fleet/human-dom-ready` 并重启 server；扩展由 `human_browser_open` 自动装 |
 | devtools 就绪 | `list_capabilities()` → `devtools.status == "enabled"` | 默认开启；若被 `.fleet/config.toml` 关掉则去掉覆盖 |
-| 会话租约 | `acquire(holder_name=…)` | 有别的 agent 占着会拿到 `device_leased`，别硬闯 |
+| 会话租约 | `acquire(holder_name=…)` → 保存返回的 `lease_token`，之后每个设备调用传 `lease_token` | 缺/错 token 会拿到 `device_leased` + `lease_token_required`，别硬闯；持有者带 token，其他 agent 等释放或换设备 |
 
 ---
 
@@ -606,7 +606,7 @@ agent 可以做完配置并停在它之前。另一条红线：**原创声明**�
 | `eval_in_profile` `page_ambiguous` | 多 tab 且未指定目标页 | 从 `list_tabs` 取目标页 url 子串，带 `url_part=` 重试 |
 | `wait_for` `probe_failed` | **一次都没探成**（探测本身报错，条件从未被评估） | 调大探测预算（`FLEET_WAIT_PROBE_BUDGET`）或看 `last_error`；**别**当成"条件不成立"去重试 |
 | `wait_for` `timeout` | 条件没在预算内成立 | 截图看实际状态；别原地重试超过 2 次。**注意**：`text` 探测若单次超预算（默认 4s，`FLEET_WAIT_PROBE_BUDGET`）也会表现为 timeout —— 重窗口可先把预算调大再等，或改用 `kind="window"` |
-| `device_leased` | 别的 session 持有设备 | 等 `auto_release_in_seconds` 或找持有者释放 |
+| `device_leased` | 别的持有者占着设备（缺/错 `lease_token`） | 持有者传 `lease_token`；否则等 `auto_release_in_seconds` 或让持有者带 token release |
 | 平台风控/验证码 | — | **停手**，交人（`team block --kind human_decision`） |
 
 ---

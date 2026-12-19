@@ -1,6 +1,6 @@
 ---
 name: using-human-browser
-description: Use when you must act AS THE HUMAN in a real browser through an agent-fleet device server's human_browser capability -- operating real logged-in accounts, changing settings/config as the person, or any task where the website must see a genuine human (zero automation traces). Covers launching the host's real Chrome and operating it via screenshot + OS-level clicks. For testing/scraping/browsing-to-learn use agent_browser instead.
+description: Use when you must act AS THE HUMAN in a real browser through an agent-fleet device server's human_browser capability -- operating real logged-in accounts, changing settings/config as the person, or any task where the website must see a genuine human (zero automation traces). Covers launching the host's real Chrome, pairing it with the human_dom extension for DOM-precise locating (load using-human-dom), and operating via OS-level input. For testing/scraping/browsing-to-learn use agent_browser instead.
 ---
 
 # Using human_browser
